@@ -2188,6 +2188,53 @@
             updateMandatoryPasswordStrength();
         }
 
+        // Admin / AI-admin portals have no self-service sign-up. A person is let in
+        // only after the BACKEND confirmed (via /api/auth/me) that their account really
+        // holds that role (ADMIN_EMAILS or an admin invite). The confirmed identity is
+        // remembered here so the session survives a page reload. Each entry gets a
+        // random local password, so it can never be used for a password login.
+        const VERIFIED_STAFF_KEY = 'eduai_verified_staff_v1';
+        function getVerifiedStaff(portal) {
+            try {
+                const all = JSON.parse(localStorage.getItem(VERIFIED_STAFF_KEY) || '{}');
+                return Array.isArray(all[portal]) ? all[portal] : [];
+            } catch (e) { return []; }
+        }
+        function rememberVerifiedStaff(portal, entry) {
+            try {
+                const all = JSON.parse(localStorage.getItem(VERIFIED_STAFF_KEY) || '{}');
+                const list = (Array.isArray(all[portal]) ? all[portal] : []).filter(u => String(u.email || '').toLowerCase() !== String(entry.email || '').toLowerCase());
+                const rnd = new Uint8Array(18); crypto.getRandomValues(rnd);
+                list.push({ ...entry, password: Array.from(rnd, b => b.toString(16).padStart(2, '0')).join('') });
+                all[portal] = list;
+                localStorage.setItem(VERIFIED_STAFF_KEY, JSON.stringify(all));
+            } catch (e) { /* storage unavailable: session just won't survive a reload */ }
+        }
+
+        async function openVerifiedStaffPortal(portal, token, name, email, avatarUrl) {
+            const showError = (msg) => { openPortalLogin(portal); setTimeout(() => setPortalLoginMessage(msg), 30); };
+            try {
+                const res = await fetch(`${getBackendBaseUrl()}/api/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
+                const data = await res.json().catch(() => ({}));
+                const wanted = mapPortalToBackendAuthRole(portal);
+                if (!res.ok || data?.user?.role !== wanted) {
+                    showError(`This account is not approved for the ${wanted} portal. Ask an admin to invite ${email || 'your email'}.`);
+                    return;
+                }
+                rememberVerifiedStaff(portal, { id: data.user.id, name: data.user.name || name, email: data.user.email || email });
+                const user = getPortalUsers(portal).find(u => normalizeKey(u.email) === normalizeKey(data.user.email || email));
+                if (!user) { showError('Signed in, but could not open this portal. Please try again.'); return; }
+                if (avatarUrl) user.avatarUrl = avatarUrl;
+                setLastLoginHint(portal, user.id || email);
+                activeAuthUser = buildAuthSessionPayload(portal, user, true);
+                storeAuthSession(activeAuthUser, true);
+                closeModal();
+                openPortal(portal);
+            } catch (e) {
+                showError('Could not verify your account with the server. Please try again.');
+            }
+        }
+
         function getPortalUsers(portal) {
             if (portal === 'student') {
                 const primary = {
@@ -2229,11 +2276,11 @@
             }
 
             if (portal === 'admin') {
-                return [{ id: 'ADM001', name: 'Admin User', email: 'admin@edu.in', password: getPasswordOverride('admin', 'ADM001') || '' }];
+                return [{ id: 'ADM001', name: 'Admin User', email: 'admin@edu.in', password: getPasswordOverride('admin', 'ADM001') || '' }, ...getVerifiedStaff('admin')];
             }
 
             if (portal === 'aiadmin') {
-                return [{ id: 'AIA001', name: 'AI Controller', email: 'aiadmin@edu.in', password: getPasswordOverride('aiadmin', 'AIA001') || '' }];
+                return [{ id: 'AIA001', name: 'AI Controller', email: 'aiadmin@edu.in', password: getPasswordOverride('aiadmin', 'AIA001') || '' }, ...getVerifiedStaff('aiadmin')];
             }
 
             return [];
@@ -2745,6 +2792,10 @@
             if (!user && portal !== 'admin' && portal !== 'aiadmin') {
                 user = addPortalUserAccount(portal, { name, email, password: getDefaultPortalPassword(portal) });
                 saveDataToStorage(true);
+            }
+            if (!user && (portal === 'admin' || portal === 'aiadmin')) {
+                openVerifiedStaffPortal(portal, token, name, email, avatarUrl);
+                return true;
             }
             if (!user) {
                 openPortalLogin(portal);
