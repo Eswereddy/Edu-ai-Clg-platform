@@ -1,4 +1,7 @@
 require('dotenv').config();
+// Restore the SQLite file from cloud backup if this is a fresh/ephemeral disk.
+// Must run before any module opens the database (no-op unless BACKUP_S3_* is set).
+require('./backup').restoreOnBootSync();
 
 const path = require('path');
 const express = require('express');
@@ -451,6 +454,7 @@ app.use('/api/admin/approvals', adminApprovalRoutes);
 app.use('/api/admin/dashboard', adminDashboardRoutes);
 app.use('/api/admin/broadcast', adminBroadcastRoutes);
 app.use('/api/admin/audit', adminAuditRoutes);
+app.use('/api/admin/backup', require('./routes/backupRoutes'));
 
 // AI-Admin Portal-only additions (this pass) — see requires above.
 app.use('/api/ai-admin/governance', aiGovernanceRoutes);
@@ -551,6 +555,7 @@ function start() {
   });
   const wss = ws.attach(httpServer);
   scheduler.start();
+  require('./backup').startBackups({ db: require('./db').db });
   // ws does not auto-close its WebSocketServer when the underlying HTTP
   // server closes (it only stops accepting new upgrades) — without this,
   // an open heartbeat interval + tracked sockets keep the Node process
