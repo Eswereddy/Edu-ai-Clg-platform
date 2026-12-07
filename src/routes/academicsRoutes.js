@@ -8,12 +8,7 @@ const audit = require('../audit');
 
 const router = express.Router();
 
-function canSeeStudent(user, studentId) {
-  if (['admin', 'ai-admin', 'faculty'].includes(user.role)) return true;
-  if (user.role === 'student') return user.id === studentId;
-  if (user.role === 'parent') return user.linkedStudentId === studentId;
-  return false;
-}
+const { canAccessStudent: canSeeStudent } = require('../auth');
 
 // ------------------------------------------------------------ Semesters
 router.post('/semesters', requireAuth, requireRole('faculty', 'admin'), (req, res) => {

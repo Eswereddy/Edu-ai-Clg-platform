@@ -17,6 +17,9 @@ if (fs.existsSync(TEST_DB)) fs.rmSync(TEST_DB);
 process.env.DB_PATH = TEST_DB;
 process.env.JWT_SECRET = 'test-secret';
 process.env.PORT = '0'; // ephemeral port — avoids clashing with a dev server
+process.env.REGISTER_MAX_PER_HOUR = '1000';
+process.env.STAFF_INVITE_CODE = 'test-staff-code'; // staff roles can no longer be self-assigned
+process.env.ADMIN_EMAILS = 'boot@admin.t'; // bootstrap admin used by the security tests
 
 const { start } = require('../src/server');
 
@@ -49,7 +52,7 @@ async function api(method, urlPath, { token, body } = {}) {
 }
 
 async function registerAndLogin(role, email) {
-  await api('POST', '/api/auth/register', { body: { name: role, email, password: 'pass123', role } });
+  await api('POST', '/api/auth/register', { body: { name: role, email, password: 'pass123', role, inviteCode: 'test-staff-code' } });
   const { json } = await api('POST', '/api/auth/login', { body: { email, password: 'pass123' } });
   return json.token;
 }
@@ -396,7 +399,8 @@ test('fee receipt PDF is only available once a fee is marked paid', async () => 
   });
   assert.equal(unpaidRes.status, 409);
 
-  await api('POST', `/api/fees/${fee.id}/pay`, { token: studentToken });
+  // Manual mark-as-paid is staff-only now (students pay via /api/payments/pay).
+  await api('POST', `/api/fees/${fee.id}/pay`, { token: adminToken });
 
   const paidRes = await fetch(`${baseUrl}/api/fees/${fee.id}/receipt.pdf`, {
     headers: { Authorization: `Bearer ${studentToken}` },

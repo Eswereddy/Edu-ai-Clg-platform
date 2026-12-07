@@ -308,3 +308,16 @@ added.
 Ideas noted as "still worth adding" during development but not yet built:
 a production-grade vector database as the default (rather than opt-in),
 broader LMS integration, and deeper reporting/analytics across portals.
+
+---
+
+## Security & performance hardening (latest pass)
+
+- **Roles can't be self-assigned.** Visitors register as `student`/`parent` only. Staff roles need an admin invite (`POST /api/auth/invites`), an email in `ADMIN_EMAILS`, or the shared `STAFF_INVITE_CODE`. Same rule applies to "Continue with Google/LinkedIn/GitHub".
+- **OAuth:** only *verified* provider emails can create or link accounts; the JWT now returns in the URL fragment, not the query string.
+- **Parents:** a self-declared child ID becomes a pending link request that faculty/admin approve; `canAccessStudent()` in `auth.js` is the single authorization check.
+- **Fees / uploads / validation:** students can't mark fees paid (pay via `/api/payments/pay`); uploads are owner/staff/shared-purpose only; attendance, grades and fees are validated.
+- **AI endpoint:** role comes from the verified account, anonymous callers get student/parent only and a smaller rate limit.
+- **Brute force & proxy:** login/register limiters, `trust proxy` on Render, `helmet`, JSON error handler, random persisted JWT secret instead of a public fallback.
+- **Speed:** gzip (1.1 MB frontend → ~230 KB), cached RAG index, SQLite WAL tuning + extra indexes, chat-history retention, static caching.
+- Run `npm test` (28 tests including `tests/security.test.js`).

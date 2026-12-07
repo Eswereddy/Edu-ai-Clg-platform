@@ -2698,14 +2698,17 @@
         // (so the existing dashboard rendering has a row to read), and
         // opens the portal. Returns true if it consumed an OAuth redirect.
         function consumeOAuthCallbackParams() {
-            const params = new URLSearchParams(window.location.search);
+            // The backend now returns the token in the URL fragment (never sent to
+            // servers/logs); the old query-string form is still understood.
+            const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+            const params = hashParams.has('oauth_portal') ? hashParams : new URLSearchParams(window.location.search);
             if (!params.has('oauth_portal')) return false;
 
             const portal = params.get('oauth_portal') || 'student';
             const cleanUrl = () => {
                 const url = new URL(window.location.href);
                 ['oauth_portal', 'oauth_token', 'oauth_name', 'oauth_email', 'oauth_id', 'oauth_avatar', 'oauth_error'].forEach(k => url.searchParams.delete(k));
-                window.history.replaceState({}, document.title, url.pathname + (url.search || '') + url.hash);
+                window.history.replaceState({}, document.title, url.pathname + (url.search || ''));
             };
 
             if (params.has('oauth_error')) {

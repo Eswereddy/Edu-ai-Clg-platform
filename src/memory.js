@@ -35,6 +35,15 @@ function saveTurn(userId, role, userText, assistantText) {
   insert.run(uid(), conv.id, 'user', String(userText || '').slice(0, 4000));
   insert.run(uid(), conv.id, 'assistant', String(assistantText || '').slice(0, 4000));
   db.prepare('UPDATE conversations SET updated_at = ? WHERE id = ?').run(now, conv.id);
+
+  // Retention: keep only the newest N messages per conversation so the table
+  // (and the history endpoint) can't grow without bound for chatty users.
+  const maxMessages = Number(process.env.MEMORY_MAX_MESSAGES || 400);
+  db.prepare(
+    `DELETE FROM messages WHERE conversation_id = ? AND rowid <= (
+       SELECT rowid FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1 OFFSET ?
+     )`
+  ).run(conv.id, conv.id, maxMessages);
 }
 
 function getRecentContext(userId, role, limit = MAX_TURNS_IN_CONTEXT) {
