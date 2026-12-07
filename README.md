@@ -321,3 +321,11 @@ broader LMS integration, and deeper reporting/analytics across portals.
 - **Brute force & proxy:** login/register limiters, `trust proxy` on Render, `helmet`, JSON error handler, random persisted JWT secret instead of a public fallback.
 - **Speed:** gzip (1.1 MB frontend → ~230 KB), cached RAG index, SQLite WAL tuning + extra indexes, chat-history retention, static caching.
 - Run `npm test` (28 tests including `tests/security.test.js`).
+
+## Persistent data on free hosting (cloud backup)
+
+Render's free tier wipes the disk on every deploy, restart and idle spin-down. Set these on the service and the SQLite database is restored on boot, snapshotted every 5 minutes (only when data changed) and once more on shutdown. Works with any S3-compatible bucket (Cloudflare R2, Backblaze B2, Supabase Storage, AWS S3):
+
+`BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_ENDPOINT`, optional `BACKUP_S3_REGION` (default `auto`), `BACKUP_PREFIX`, `BACKUP_INTERVAL_MIN`.
+
+Admins can check it at `GET /api/admin/backup/status` and force a snapshot with `POST /api/admin/backup/run`. A dated copy of each day's newest snapshot is kept under `<prefix>/daily/` for rollback.
