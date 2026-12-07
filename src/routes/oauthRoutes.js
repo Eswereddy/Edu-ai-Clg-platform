@@ -40,7 +40,11 @@ function frontendRedirect({ portal, ok, token, user, error }) {
   } else {
     params.set('oauth_error', error || 'OAuth sign-in failed');
   }
-  return `/?${params.toString()}`;
+  // Returned in the URL *fragment*, not the query string: fragments are never
+  // sent to servers, proxies, access logs or Referer headers, so the JWT
+  // can't leak that way. The frontend reads location.hash (and still
+  // understands the old query form).
+  return `/#${params.toString()}`;
 }
 
 // GET /api/auth/oauth/providers — lets the frontend grey out buttons for
@@ -105,6 +109,7 @@ router.get('/:provider/callback', async (req, res) => {
       provider,
       providerId: profile.providerId,
       email: profile.email,
+      emailVerified: profile.emailVerified,
       name: profile.name,
       avatarUrl: profile.avatarUrl,
       role,

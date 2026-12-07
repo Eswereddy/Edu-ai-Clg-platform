@@ -29,6 +29,13 @@ router.get('/mine', requireAuth, (req, res) => {
 router.get('/:id/download', requireAuth, (req, res) => {
   const upload = uploads.getUpload(req.params.id);
   if (!upload) return res.status(404).json({ ok: false, error: 'Not found' });
+  // Owner, staff (faculty/admin grade submissions), or files meant to be shared
+  // platform-wide (avatars, forum attachments). Everyone else is refused.
+  const SHARED_PURPOSES = new Set(['avatar', 'forum', 'announcement']);
+  const allowed = upload.user_id === req.user.id
+    || ['faculty', 'admin', 'ai-admin'].includes(req.user.role)
+    || SHARED_PURPOSES.has(String(upload.purpose || '').toLowerCase());
+  if (!allowed) return res.status(403).json({ ok: false, error: 'Not authorized for this file' });
   res.download(uploads.absolutePath(upload), upload.original_name);
 });
 

@@ -66,13 +66,36 @@ function cosineSim(a, b) {
  * counting. Falls back to the top static facts if nothing scores > 0,
  * exactly like the original implementation.
  */
-function retrieve(role, query, topK = 4) {
-  const docs = buildCorpus(role);
-  if (!docs.length) return [];
+// The corpus (tokens, IDF, document vectors) only changes when KB rows change,
+// but it used to be rebuilt from scratch on EVERY AI request. Cache it per role
+// and revalidate with one cheap indexed fingerprint query (row count + newest
+// rowid + total content length, so adds, deletes and edits all invalidate it).
+const indexCache = new Map(); // role -> { fingerprint, docs, idf, docVectors }
+const fingerprintStmt = () => db.prepare(
+  "SELECT COUNT(*) AS n, COALESCE(MAX(rowid), 0) AS m, COALESCE(SUM(LENGTH(content)), 0) AS l FROM kb_entries WHERE role = ?"
+);
+let fpStmt = null;
 
+function getIndex(role) {
+  if (!fpStmt) fpStmt = fingerprintStmt();
+  const f = fpStmt.get(role);
+  const fingerprint = `${f.n}:${f.m}:${f.l}`;
+  const cached = indexCache.get(role);
+  if (cached && cached.fingerprint === fingerprint) return cached;
+
+  const docs = buildCorpus(role);
   const docTokensList = docs.map((d) => tokenize(d.content));
   const idf = computeTfIdf(docTokensList);
   const docVectors = docTokensList.map((tokens) => vectorize(tokens, idf));
+  const entry = { fingerprint, docs, idf, docVectors };
+  indexCache.set(role, entry);
+  return entry;
+}
+
+function retrieve(role, query, topK = 4) {
+  const { docs, idf, docVectors } = getIndex(role);
+  if (!docs.length) return [];
+
   const queryVector = vectorize(tokenize(query), idf);
 
   const scored = docs.map((d, i) => ({ content: d.content, score: cosineSim(queryVector, docVectors[i]) }));

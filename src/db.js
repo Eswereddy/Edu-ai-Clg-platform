@@ -16,6 +16,14 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
+// Performance tuning (all safe with WAL): NORMAL sync is the standard WAL pairing and
+// avoids an fsync per commit; busy_timeout stops "database is locked" errors under
+// concurrent requests; bigger page cache + in-memory temp tables speed up the many
+// aggregate dashboards.
+db.exec('PRAGMA synchronous = NORMAL;');
+db.exec('PRAGMA busy_timeout = 5000;');
+db.exec('PRAGMA cache_size = -20000;'); // ~20 MB
+db.exec('PRAGMA temp_store = MEMORY;');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS users (
@@ -128,6 +136,14 @@ CREATE INDEX IF NOT EXISTS idx_grades_student ON grades(student_id);
 CREATE INDEX IF NOT EXISTS idx_fees_student ON fees(student_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
 CREATE INDEX IF NOT EXISTS idx_resumes_user ON resumes(user_id);
+-- Extra indexes for the hottest lookups (auth, RAG, dashboards, audit).
+CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+CREATE INDEX IF NOT EXISTS idx_kb_role ON kb_entries(role);
+CREATE INDEX IF NOT EXISTS idx_memory_facts_user ON memory_facts(user_id);
+CREATE INDEX IF NOT EXISTS idx_attendance_student_date ON attendance(student_id, date);
+CREATE INDEX IF NOT EXISTS idx_grades_student_subject ON grades(student_id, subject);
+CREATE INDEX IF NOT EXISTS idx_fees_status ON fees(student_id, status);
+CREATE INDEX IF NOT EXISTS idx_announcements_role ON announcements(target_role, created_at);
 `);
 
 // --- Additive migration: real OAuth sign-in (Google / LinkedIn / GitHub) ---
@@ -210,8 +226,7 @@ CREATE TABLE IF NOT EXISTS login_audit (
 
 CREATE INDEX IF NOT EXISTS idx_subjects_faculty ON subjects(faculty_user_id);
 CREATE INDEX IF NOT EXISTS idx_login_audit_user ON login_audit(user_id);
+CREATE INDEX IF NOT EXISTS idx_login_audit_email ON login_audit(email_attempted, created_at);
 `);
-
-module.exports = { db, DB_PATH };
 
 module.exports = { db, DB_PATH };

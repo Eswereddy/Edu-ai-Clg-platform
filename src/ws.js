@@ -14,7 +14,7 @@ const jwt = require('jsonwebtoken');
 const { db } = require('./db');
 const notify = require('./notify');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-insecure-secret-change-me';
+const { JWT_SECRET } = require('./config');
 
 function roleOf(userId) {
   const row = db.prepare('SELECT role FROM users WHERE id = ?').get(userId);

@@ -11,12 +11,13 @@ const rag = require('../rag');
 
 const router = express.Router();
 
-function canSeeStudent(user, studentId) {
-  if (['admin', 'ai-admin', 'faculty'].includes(user.role)) return true;
-  if (user.role === 'student') return user.id === studentId;
-  if (user.role === 'parent') return user.linkedStudentId === studentId;
-  return false;
-}
+const { canAccessStudent: canSeeStudent } = require('../auth');
+
+const ROLES = new Set(['student', 'faculty', 'parent', 'admin', 'ai-admin']);
+const ATTENDANCE_STATUSES = new Set(['present', 'absent', 'late']);
+const isDate = (v) => /^\d{4}-\d{2}-\d{2}/.test(String(v || '')) && !Number.isNaN(Date.parse(v));
+const studentExists = (id) => Boolean(db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'student'").get(id));
+const bad = (res, msg, status = 400) => res.status(status).json({ ok: false, error: msg });
 
 // ---------------------------------------------------------------- Attendance
 router.get('/attendance/:studentId', requireAuth, (req, res) => {
@@ -32,6 +33,9 @@ router.post('/attendance', requireAuth, requireRole('faculty', 'admin'), (req, r
   if (!studentId || !subject || !date || !status) {
     return res.status(400).json({ ok: false, error: 'studentId, subject, date, status are required' });
   }
+  if (!ATTENDANCE_STATUSES.has(status)) return bad(res, 'status must be present, absent, or late');
+  if (!isDate(date)) return bad(res, 'date must be a valid YYYY-MM-DD date');
+  if (!studentExists(studentId)) return bad(res, 'No student account with that studentId', 404);
   const id = uid();
   db.prepare('INSERT INTO attendance (id, student_id, subject, date, status, marked_by) VALUES (?, ?, ?, ?, ?, ?)').run(
     id, studentId, subject, date, status, req.user.id
@@ -51,6 +55,9 @@ router.post('/grades', requireAuth, requireRole('faculty', 'admin'), (req, res) 
   if (!studentId || !subject || !examType || marks == null || maxMarks == null) {
     return res.status(400).json({ ok: false, error: 'studentId, subject, examType, marks, maxMarks are required' });
   }
+  const m = Number(marks), mx = Number(maxMarks);
+  if (!Number.isFinite(m) || !Number.isFinite(mx) || mx <= 0 || m < 0 || m > mx) return bad(res, 'marks must be between 0 and maxMarks (maxMarks > 0)');
+  if (!studentExists(studentId)) return bad(res, 'No student account with that studentId', 404);
   const id = uid();
   db.prepare('INSERT INTO grades (id, student_id, subject, exam_type, marks, max_marks, term) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     id, studentId, subject, examType, Number(marks), Number(maxMarks), term || null
@@ -68,15 +75,20 @@ router.get('/fees/:studentId', requireAuth, (req, res) => {
 router.post('/fees', requireAuth, requireRole('admin'), (req, res) => {
   const { studentId, amount, dueDate } = req.body || {};
   if (!studentId || amount == null) return res.status(400).json({ ok: false, error: 'studentId and amount are required' });
+  if (!(Number(amount) > 0)) return bad(res, 'amount must be a positive number');
+  if (!studentExists(studentId)) return bad(res, 'No student account with that studentId', 404);
   const id = uid();
   db.prepare('INSERT INTO fees (id, student_id, amount, due_date) VALUES (?, ?, ?, ?)').run(id, studentId, Number(amount), dueDate || null);
   res.status(201).json({ ok: true, id });
 });
 
-router.post('/fees/:id/pay', requireAuth, (req, res) => {
+// Manual "mark as paid" is a staff action (cash/cheque at the counter). Students
+// and parents pay through POST /api/payments/pay, which records a real
+// transaction and only then flips the fee to paid, so they can no longer
+// mark their own fee paid without paying.
+router.post('/fees/:id/pay', requireAuth, requireRole('admin', 'ai-admin'), (req, res) => {
   const fee = db.prepare('SELECT * FROM fees WHERE id = ?').get(req.params.id);
   if (!fee) return res.status(404).json({ ok: false, error: 'Fee record not found' });
-  if (!canSeeStudent(req.user, fee.student_id)) return res.status(403).json({ ok: false, error: 'Not authorized' });
   db.prepare("UPDATE fees SET status = 'paid', paid_at = datetime('now') WHERE id = ?").run(req.params.id);
   res.json({ ok: true });
 });
@@ -90,6 +102,7 @@ router.get('/notifications', requireAuth, (req, res) => {
 router.post('/notifications', requireAuth, requireRole('faculty', 'admin'), (req, res) => {
   const { userId, title, body } = req.body || {};
   if (!userId || !title) return res.status(400).json({ ok: false, error: 'userId and title are required' });
+  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(userId)) return bad(res, 'No user with that userId', 404);
   const id = uid();
   db.prepare('INSERT INTO notifications (id, user_id, title, body) VALUES (?, ?, ?, ?)').run(id, userId, title, body || '');
   res.status(201).json({ ok: true, id });
@@ -111,6 +124,7 @@ router.get('/announcements', requireAuth, (req, res) => {
 router.post('/announcements', requireAuth, requireRole('faculty', 'admin'), (req, res) => {
   const { targetRole, title, body } = req.body || {};
   if (!targetRole || !title) return res.status(400).json({ ok: false, error: 'targetRole and title are required' });
+  if (targetRole !== 'all' && !ROLES.has(targetRole)) return bad(res, "targetRole must be 'all' or a valid role");
   const id = uid();
   db.prepare('INSERT INTO announcements (id, target_role, title, body, created_by) VALUES (?, ?, ?, ?, ?)').run(
     id, targetRole, title, body || '', req.user.id

@@ -3,6 +3,8 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
+const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 
 const { callAnthropic, UpstreamAIError } = require('./anthropicClient');
@@ -185,26 +187,60 @@ const MAX_TOKENS_CAP = Number(process.env.MAX_TOKENS_CAP || 1200);
 const RATE_LIMIT_PER_MINUTE = Number(process.env.RATE_LIMIT_PER_MINUTE || 60);
 const VALID_ROLES = new Set(['student', 'faculty', 'parent', 'admin', 'ai-admin']);
 
+const ANON_RATE_LIMIT_PER_MINUTE = Number(process.env.ANON_RATE_LIMIT_PER_MINUTE || 12);
+const AI_REQUIRE_LOGIN = String(process.env.AI_REQUIRE_LOGIN || '').toLowerCase() === 'true';
+// Roles an anonymous (not logged in) caller may use. Staff-role prompts and
+// their private knowledge-base snippets are only served to logged-in staff.
+const ANON_ROLES = new Set(['student', 'parent']);
+
 const app = express();
-app.use(cors());
+app.disable('x-powered-by');
+
+// Behind Render/Heroku/nginx every request arrives from the proxy's IP unless
+// Express is told to trust X-Forwarded-For — without this the rate limiter
+// treated ALL users as one client. TRUST_PROXY overrides (number of hops).
+const trustProxy = process.env.TRUST_PROXY;
+if (trustProxy !== undefined && trustProxy !== '') app.set('trust proxy', Number.isNaN(Number(trustProxy)) ? trustProxy : Number(trustProxy));
+else if (process.env.RENDER || process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+
+// Security headers. CSP is left off because the single-file frontend relies on
+// inline scripts/handlers; every other helmet protection stays on.
+app.use(helmet({ contentSecurityPolicy: false, crossOriginEmbedderPolicy: false, crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+// The 1.1 MB frontend + JSON responses shrink ~5x with gzip.
+app.use(compression());
+
+// Same-origin by default for the bundled frontend, but CORS_ORIGINS=a.com,b.com
+// can lock cross-origin access down; unset keeps the old open behaviour.
+const corsOrigins = String(process.env.CORS_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
+app.use(cors(corsOrigins.length ? { origin: corsOrigins } : undefined));
 app.use(express.json({ limit: '1mb' }));
 
 // Every AI phase in the app funnels through /api/ai/*, so one limiter covers all of them.
+// Logged-in users get the full budget keyed by account; anonymous callers get a
+// much smaller budget keyed by IP so the AI quota can't be drained anonymously.
 const aiLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: RATE_LIMIT_PER_MINUTE,
+  limit: (req) => (req.user ? RATE_LIMIT_PER_MINUTE : ANON_RATE_LIMIT_PER_MINUTE),
+  keyGenerator: (req) => (req.user ? `u:${req.user.id}` : `ip:${req.ip}`),
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, error: 'Too many AI requests — please slow down and try again shortly.' },
 });
 
+// Returns 'trusted' when the legacy AI_API_TOKEN matched, true when allowed, false when rejected.
 function checkAuth(req, res) {
-  if (!AI_API_TOKEN) return true; // auth disabled for local/dev use
   const header = req.get('authorization') || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (token && token === AI_API_TOKEN) return true;
-  res.status(401).json({ ok: false, error: 'Unauthorized — missing or invalid bearer token' });
-  return false;
+  if (AI_API_TOKEN && token && token === AI_API_TOKEN) return 'trusted';
+  if (AI_API_TOKEN && !req.user) {
+    res.status(401).json({ ok: false, error: 'Unauthorized — missing or invalid bearer token' });
+    return false;
+  }
+  if (AI_REQUIRE_LOGIN && !req.user) {
+    res.status(401).json({ ok: false, error: 'Login required to use the AI assistant' });
+    return false;
+  }
+  return true;
 }
 
 function normalizeRole(rawRole, headerRole) {
@@ -262,12 +298,19 @@ app.get('/api/ai/status', (req, res) => {
 // app (chat, insights, predictions, roadmaps, resumes, presentations, exam
 // generation, translation, etc.) before ever touching a client-side key.
 // ---------------------------------------------------------------------------
-app.post('/api/ai/instant', aiLimiter, attachUserIfPresent, async (req, res) => {
-  if (!checkAuth(req, res)) return;
+app.post('/api/ai/instant', attachUserIfPresent, aiLimiter, async (req, res) => {
+  const authResult = checkAuth(req, res);
+  if (!authResult) return;
 
   try {
     const body = req.body || {};
-    const role = normalizeRole(body.role, req.get('x-edu-role'));
+    // The caller's role comes from their verified account, not from the request
+    // body — otherwise anyone could ask for the admin prompt and its private KB.
+    let role = normalizeRole(body.role, req.get('x-edu-role'));
+    if (authResult !== 'trusted') {
+      if (req.user) role = req.user.role;
+      else if (!ANON_ROLES.has(role)) role = 'student';
+    }
     const query = extractLatestQuery(body);
 
     if (!query) {
@@ -458,13 +501,30 @@ app.use('/api/timetable-export', timetableCsvRoutes);
 // and it lines up with the default backendBridge.url of
 // http://localhost:4111/api/ai/instant baked into the frontend.
 // ---------------------------------------------------------------------------
-app.use(express.static(path.join(__dirname, '..', 'public')));
+// Static files: ETag + 1h cache for assets; index.html is always revalidated so a
+// redeploy is picked up immediately.
+app.use(express.static(path.join(__dirname, '..', 'public'), {
+  maxAge: '1h',
+  etag: true,
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+  },
+}));
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
 app.use((req, res) => {
   res.status(404).json({ ok: false, error: 'Not found' });
+});
+
+// Final error handler: malformed JSON, oversized bodies, etc. now return a clean
+// JSON error instead of Express's HTML stack-trace page.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, _next) => {
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.error('[unhandled]', req.method, req.originalUrl, err.message);
+  res.status(status).json({ ok: false, error: status >= 500 ? 'Internal server error' : err.message });
 });
 
 // ---------------------------------------------------------------------------

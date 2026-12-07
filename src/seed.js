@@ -50,6 +50,13 @@ function tryCall(fn, label) {
   }
 }
 
+// Demo data uses a publicly-known password, so never seed a production deployment
+// by accident. Set ALLOW_SEED=true to override deliberately.
+if (process.env.NODE_ENV === 'production' && String(process.env.ALLOW_SEED).toLowerCase() !== 'true') {
+  console.error('Refusing to seed: NODE_ENV=production (demo accounts share a known password). Set ALLOW_SEED=true to override.');
+  process.exit(1);
+}
+
 function seed() {
   console.log('Seeding realistic EduAI portal data across every real DB-backed module...\n');
 
