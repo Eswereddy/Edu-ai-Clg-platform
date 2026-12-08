@@ -235,6 +235,7 @@ test('personal space: per-user storage, validation, streak and login history', a
   const gap = await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-05' } });
   assert.equal(gap.json.streak.count, 1);
   assert.equal(gap.json.streak.best, 2);
+});
 
 test('clinic visits are admin-only and persist in the database', async () => {
   const admin = await signup('admin', 'boot@admin.t');
