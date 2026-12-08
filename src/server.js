@@ -205,6 +205,7 @@ app.disable('x-powered-by');
 const trustProxy = process.env.TRUST_PROXY;
 if (trustProxy !== undefined && trustProxy !== '') app.set('trust proxy', Number.isNaN(Number(trustProxy)) ? trustProxy : Number(trustProxy));
 else if (process.env.RENDER || process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+app.use(require('./requestContext').middleware); // client IP + user agent for the audit trail
 
 // Security headers. CSP is left off because the single-file frontend relies on
 // inline scripts/handlers; every other helmet protection stays on.
@@ -457,6 +458,7 @@ app.use('/api/admin/audit', adminAuditRoutes);
 app.use('/api/admin/backup', require('./routes/backupRoutes'));
 app.use('/api/state', require('./routes/collegeStateRoutes'));
 app.use('/api/me', require('./routes/meRoutes'));
+app.use('/api/admin/system', require('./routes/adminSystemRoutes'));
 app.use('/api/admin/clinic', require('./routes/clinicRoutes'));
 
 // AI-Admin Portal-only additions (this pass) — see requires above.
@@ -545,6 +547,8 @@ app.use((err, req, res, _next) => {
 // `require('./server')` from a test file does NOT open a port.
 // ---------------------------------------------------------------------------
 function start() {
+  require('./migrations').migrate();
+  if (!process.env.DATA_ENCRYPTION_KEY) console.warn('[crypto] DATA_ENCRYPTION_KEY not set — sensitive fields use a key derived from JWT_SECRET. Set DATA_ENCRYPTION_KEY (32 bytes, base64) so rotating JWT_SECRET never locks the data.');
   const httpServer = app.listen(PORT, () => {
     console.log(`EduAI backend listening on http://localhost:${PORT}`);
     console.log(`  Frontend:        http://localhost:${PORT}/`);

@@ -329,3 +329,12 @@ Render's free tier wipes the disk on every deploy, restart and idle spin-down. S
 `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_ENDPOINT`, optional `BACKUP_S3_REGION` (default `auto`), `BACKUP_PREFIX`, `BACKUP_INTERVAL_MIN`.
 
 Admins can check it at `GET /api/admin/backup/status` and force a snapshot with `POST /api/admin/backup/run`. A dated copy of each day's newest snapshot is kept under `<prefix>/daily/` for rollback.
+
+## Enterprise data layer
+
+- **Migrations** — `src/migrations/NNN_name.js` run once, in order, in a transaction (`npm run migrate`, `npm run migrate:status`). Applied versions are stored in `schema_migrations` and `PRAGMA user_version`. Admin view: `GET /api/admin/system/schema`.
+- **Field encryption** — health records (clinic) and staff bank/PAN numbers are AES-256-GCM encrypted at rest (`src/crypto.js`). Set `DATA_ENCRYPTION_KEY` (32 bytes, base64: `openssl rand -base64 32`). To rotate, put the new key in `DATA_ENCRYPTION_KEY` and the old one in `DATA_ENCRYPTION_KEY_PREVIOUS`.
+- **Tamper-evident audit** — every audit event stores IP/user agent and a hash chained to the previous event; sensitive reads are logged. Verify with `GET /api/admin/audit/verify` (Admin → Staff Access & Backup → "Verify audit trail").
+- **Backups with point-in-time restore** — snapshots every `BACKUP_SNAPSHOT_MIN` (default 15) min are integrity-checked before upload, kept with retention (all for 6 h, hourly for 2 days, daily for 35 days, monthly for ~13 months) and verified daily. `npm run restore:list`; `npm run restore:at -- 2026-12-08T10:00:00Z --target data/restored.db`.
+- **Data rights** — `GET /api/me/export` downloads everything stored about the signed-in account; admins can anonymise an account with `POST /api/admin/system/users/:id/erase`.
+- **Postgres path** — all SQL goes through `src/db.js`; this layer (migrations, encryption, audit, backups) is storage-agnostic so the engine can be swapped later without redoing the features.

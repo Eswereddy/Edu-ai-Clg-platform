@@ -3384,6 +3384,7 @@
     ${(ms.recentLogins || []).length ? ms.recentLogins.map(l => `<tr><td>${escapeHtml(new Date(String(l.created_at).replace(' ', 'T') + 'Z').toLocaleString())}</td><td>${escapeHtml(l.method)}</td></tr>`).join('') : '<tr><td colspan="2" style="color:var(--text2)">No sign-in history yet.</td></tr>'}
     </table></div>
     <div style="font-size:0.72rem;color:var(--text2);margin-top:0.4rem">Don't recognise a sign-in? Change your password and tell your admin.</div>
+    <div style="margin-top:0.6rem"><button class="btn btn-sm" ${ms.local ? 'disabled' : ''} onclick="downloadMyData()">⬇️ Download all my data (JSON)</button> <span style="font-size:0.72rem;color:var(--text2)">Everything stored about your account.</span></div>
   </div>`;
         }
 
@@ -12744,6 +12745,12 @@ ${riskPct}% of student base</div></div>
                 ]);
                 st.invites = inv.invites || [];
                 st.backup = bk.backup || null;
+                const [sc, rp] = await Promise.allSettled([
+                    backendFetch('/api/admin/system/schema'),
+                    backendFetch('/api/admin/backup/restore-points')
+                ]);
+                st.schema = sc.status === 'fulfilled' ? sc.value : null;
+                st.points = rp.status === 'fulfilled' ? (rp.value.points || []) : [];
             } catch (e) {
                 st.error = /Login required|Requires role|401|403/i.test(e.message)
                     ? 'Sign in to the Admin portal with an approved admin account (Google / GitHub / LinkedIn) to manage staff access and backups.'
@@ -12751,6 +12758,31 @@ ${riskPct}% of student base</div></div>
             }
             st.loaded = true;
             if (currentPage === 'adm_staff_access') renderPage();
+        }
+
+        async function verifyBackupNow() {
+            const st = window._staffAccess; st.busy = true; renderPage();
+            try { await backendFetch('/api/admin/backup/verify', { method: 'POST' }); } catch (e) { alert(e.message); }
+            st.busy = false; await loadStaffAccess();
+        }
+
+        async function verifyAuditChain() {
+            const el = document.getElementById('auditChainResult');
+            try {
+                const r = await backendFetch('/api/admin/audit/verify');
+                const c = r.chain;
+                if (el) el.innerHTML = c.ok ? `<span style="color:var(--green)">✅ Audit trail intact — ${c.checked} events verified.</span>` : `<span style="color:var(--red,#e57373)">❌ Tampering detected near event ${escapeHtml(c.brokenAtId || '?')} (${escapeHtml(c.brokenAt || '')}).</span>`;
+            } catch (e) { if (el) el.textContent = e.message; }
+        }
+
+        async function downloadMyData() {
+            try {
+                const r = await backendFetch('/api/me/export');
+                const blob = new Blob([JSON.stringify(r, null, 2)], { type: 'application/json' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob); a.download = 'my-eduai-data.json'; a.click();
+                setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+            } catch (e) { alert(e.message || 'Export needs a signed-in account'); }
         }
 
         async function createStaffInvite() {
@@ -12828,6 +12860,23 @@ ${riskPct}% of student base</div></div>
     ${b.lastError ? `<div class="alert alert-warn" style="font-size:0.76rem;margin-bottom:0.6rem">Last error: ${escapeHtml(b.lastError)}</div>` : ''}
     <button class="btn btn-primary btn-sm" ${(!b.enabled || st.busy) ? 'disabled' : ''} onclick="runBackupNow()">${st.busy ? 'Backing up…' : '☁️ Back up now'}</button>`
     : `<div style="color:var(--text2);font-size:0.8rem">${st.loaded ? 'Backup status unavailable.' : 'Loading…'}</div>`}
+  </div>
+  <div class="card" style="margin-top:1rem">
+    <div class="card-title">🛡️ Database health & compliance</div>
+    <div class="grid3" style="margin-bottom:0.8rem">
+      <div class="stat-card"><div class="stat-label">Schema version</div><div class="stat-value" style="color:var(--cyan)">v${st.schema ? st.schema.version : '—'}</div></div>
+      <div class="stat-card"><div class="stat-label">Backup verified</div><div class="stat-value" style="font-size:0.9rem;color:${b && b.lastVerifyOk === false ? 'var(--red,#e57373)' : 'var(--green)'}">${b && b.lastVerifiedAt ? (b.lastVerifyOk ? '✅ ' : '❌ ') + escapeHtml(new Date(b.lastVerifiedAt).toLocaleString()) : 'Not yet'}</div></div>
+      <div class="stat-card"><div class="stat-label">Restore points</div><div class="stat-value" style="color:var(--gold)">${(st.points || []).length}</div></div>
+    </div>
+    ${b && b.lastVerifyDetail ? `<div style="font-size:0.75rem;color:var(--text2);margin-bottom:0.6rem">${escapeHtml(b.lastVerifyDetail)}</div>` : ''}
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.8rem">
+      <button class="btn btn-sm" ${(!b || !b.enabled || st.busy) ? 'disabled' : ''} onclick="verifyBackupNow()">🔍 Verify backup now</button>
+      <button class="btn btn-sm" onclick="verifyAuditChain()">🔗 Verify audit trail</button>
+    </div>
+    <div id="auditChainResult" style="font-size:0.78rem;margin-bottom:0.6rem"></div>
+    ${(st.points || []).length ? `<div class="table-wrap"><table><tr><th>Restore point (UTC)</th><th>Integrity</th><th>Schema</th></tr>${st.points.slice(0, 12).map(p => `<tr><td>${escapeHtml(new Date(p.at).toISOString().replace('T', ' ').slice(0, 19))}</td><td>${p.integrity === 'ok' ? '✅ ok' : escapeHtml(p.integrity || '—')}</td><td>${p.schemaVersion ?? '—'}</td></tr>`).join('')}</table></div>
+    <div style="font-size:0.72rem;color:var(--text2);margin-top:0.4rem">Roll back to any point with <code>npm run restore:at -- &lt;ISO time&gt; --target data/restored.db</code>, stop the app, then replace <code>data/eduai.db</code>.</div>` : '<div style="font-size:0.8rem;color:var(--text2)">Restore points appear after the first backup cycle.</div>'}
+    <div style="font-size:0.72rem;color:var(--text2);margin-top:0.6rem">🔐 Health records and bank/PAN numbers are encrypted at rest. Every change and every read of sensitive data is written to a tamper-evident audit log.</div>
   </div>`;
         }
 

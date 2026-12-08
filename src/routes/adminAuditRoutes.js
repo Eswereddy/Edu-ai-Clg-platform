@@ -11,8 +11,13 @@ const router = express.Router();
 router.use(requireAuth, requireRole('admin', 'ai-admin'));
 
 router.get('/', (req, res) => {
-  const { entity, userId, limit } = req.query;
-  res.json({ ok: true, events: audit.recent({ entity, userId, limit }) });
+  const { entity, userId, action, limit } = req.query;
+  res.json({ ok: true, events: audit.recent({ entity, userId, action, limit }) });
+});
+
+// Re-computes the hash chain: proves no past event was edited or removed.
+router.get('/verify', (_req, res) => {
+  res.json({ ok: true, chain: audit.verifyChain() });
 });
 
 module.exports = router;

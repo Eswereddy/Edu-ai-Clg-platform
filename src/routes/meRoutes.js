@@ -4,6 +4,8 @@
 const express = require('express');
 const { db } = require('../db');
 const { requireAuth } = require('../auth');
+const rights = require('../dataRights');
+const audit = require('../audit');
 
 db.exec(`CREATE TABLE IF NOT EXISTS user_space (
   user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -93,6 +95,15 @@ router.post('/checkin', (req, res) => {
               ON CONFLICT(user_id) DO UPDATE SET streak_count=excluded.streak_count, streak_day=excluded.streak_day,
               best_streak=excluded.best_streak, updated_at=datetime('now')`).run(req.user.id, count, day, best);
   res.json({ ok: true, streak: { count, best, day } });
+});
+
+// Download everything stored about me (portable JSON).
+router.get('/export', (req, res) => {
+  const out = rights.exportUser(req.user.id);
+  if (!out) return res.status(404).json({ ok: false, error: 'Account not found' });
+  audit.record(req.user.id, 'export', 'user', req.user.id);
+  res.setHeader('Content-Disposition', 'attachment; filename="my-eduai-data.json"');
+  res.json({ ok: true, ...out });
 });
 
 module.exports = router;
