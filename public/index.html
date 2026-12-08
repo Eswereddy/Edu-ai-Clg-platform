@@ -3014,6 +3014,7 @@
             document.getElementById('userName').textContent = activeAuthUser?.name || cfg.name;
             document.getElementById('userProfId').textContent = activeAuthUser?.id ? `ID: ${activeAuthUser.id}` : '';
             buildSidebar(); renderPage();
+            if (typeof pullCollegeState === 'function') pullCollegeState();
         }
 
         function goLanding() {
@@ -16147,6 +16148,80 @@ Include all standard sections with placeholder but realistic content. Make it co
             }));
         }
 
+        // ============================================================
+        // SHARED COLLEGE DATA SYNC (server database <-> DATA)
+        // Staff edits are pushed to /api/state/college; every portal pulls
+        // the same records after sign-in. Falls back to browser storage when
+        // there is no backend session.
+        // ============================================================
+        const COLLEGE_SYNC_KEYS = ['students', 'faculty', 'parents', 'fees', 'documentRequests', 'midExams', 'adminFinance', 'attendanceLastSynced', 'holidays', 'announcements', 'semesters', 'documentCatalog'];
+        window._collegeSync = window._collegeSync || { version: 0, ready: false, timer: null, pushing: false, lastError: '' };
+
+        function collegeSyncSession() {
+            const sess = getBackendAuthSession();
+            if (!sess?.token) return null;
+            const role = mapPortalToBackendAuthRole(sess.portal || currentPortal);
+            return { token: sess.token, role, staff: ['faculty', 'admin', 'ai-admin'].includes(role) };
+        }
+
+        async function pullCollegeState(opts = {}) {
+            const cs = collegeSyncSession();
+            if (!cs) return false;
+            const st = window._collegeSync;
+            try {
+                const r = await backendFetch('/api/state/college');
+                if (r.empty || !r.version) {
+                    st.version = 0; st.ready = true;
+                    if (cs.staff) await pushCollegeState(true); // first staff login seeds the database
+                    return true;
+                }
+                for (const k of COLLEGE_SYNC_KEYS) {
+                    if (r.data && r.data[k] !== undefined) DATA[k] = r.data[k];
+                }
+                if (typeof normalizeCollegeDataSchema === 'function') normalizeCollegeDataSchema();
+                st.version = r.version; st.ready = true; st.lastError = '';
+                try { localStorage.setItem('EduAIDataBackup', JSON.stringify(DATA)); } catch (e) { /* ignore */ }
+                if (!opts.silent && document.getElementById('contentArea') && typeof renderPage === 'function') renderPage();
+                return true;
+            } catch (e) {
+                st.lastError = e.message || String(e);
+                return false;
+            }
+        }
+
+        async function pushCollegeState(force = false) {
+            const cs = collegeSyncSession();
+            const st = window._collegeSync;
+            if (!cs || !cs.staff || (!st.ready && !force) || st.pushing) return;
+            st.pushing = true;
+            try {
+                const data = {};
+                for (const k of COLLEGE_SYNC_KEYS) if (DATA[k] !== undefined) data[k] = JSON.parse(JSON.stringify(DATA[k]));
+                const r = await backendFetch('/api/state/college', { method: 'PUT', body: JSON.stringify({ baseVersion: st.version, data }) });
+                st.version = r.version; st.ready = true; st.lastError = '';
+            } catch (e) {
+                st.lastError = e.message || String(e);
+                if (/changed elsewhere/i.test(st.lastError)) { st.pushing = false; await pullCollegeState(); return; }
+            } finally {
+                st.pushing = false;
+            }
+        }
+
+        function scheduleCollegePush() {
+            const st = window._collegeSync;
+            if (!collegeSyncSession()?.staff || !st.ready) return;
+            clearTimeout(st.timer);
+            st.timer = setTimeout(() => pushCollegeState(), 1200);
+        }
+
+        // keep portals fresh without hammering the server
+        setInterval(() => {
+            const st = window._collegeSync;
+            if (document.hidden || st.pushing || st.timer || !st.ready) return;
+            if (document.getElementById('app')?.style.display === 'none') return;
+            pullCollegeState({ silent: true });
+        }, 120000);
+
         function persistDataSnapshot() {
             const snapshot = JSON.parse(JSON.stringify(DATA));
             saveToIndexedDB(snapshot)
@@ -16158,6 +16233,7 @@ Include all standard sections with placeholder but realistic content. Make it co
             } catch (e) {
                 console.log('Local backup unavailable');
             }
+            if (typeof scheduleCollegePush === 'function') scheduleCollegePush();
         }
 
         function createIndexedDBSnapshot(snapshotLabel = 'manual') {

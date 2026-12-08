@@ -175,3 +175,32 @@ test('security headers and gzip are enabled; malformed JSON returns clean JSON e
   assert.equal(bad.status, 400);
   assert.equal((await bad.json()).ok, false);
 });
+
+test('college state: staff write with version locking, students only see public data and their own row', async () => {
+  const admin = await signup('admin', 'boot@admin.t');
+  const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass123' } })).json.token;
+  const stu = await signup('student', 'me@college.t');
+  const doc = {
+    holidays: [{ name: 'Diwali', date: '2026-11-08' }],
+    students: [{ id: 'S1', name: 'Me', email: 'me@college.t' }, { id: 'S2', name: 'Other', email: 'other@college.t', phone: '999' }],
+    fees: [{ term: 'Sem 1', amount: 1 }],
+    evil: { x: 1 },
+  };
+  assert.equal((await api('GET', '/api/state/college')).status, 401);
+  assert.equal((await api('PUT', '/api/state/college', { token: stu.token, body: { baseVersion: 0, data: doc } })).status, 403);
+
+  const first = await api('PUT', '/api/state/college', { token: adminToken, body: { baseVersion: 0, data: doc } });
+  assert.equal(first.status, 200);
+  assert.equal(first.json.version, 1);
+  const stale = await api('PUT', '/api/state/college', { token: adminToken, body: { baseVersion: 0, data: doc } });
+  assert.equal(stale.status, 409);
+
+  const asAdmin = await api('GET', '/api/state/college', { token: adminToken });
+  assert.equal(asAdmin.json.data.students.length, 2);
+  assert.equal(asAdmin.json.data.evil, undefined);
+  const asStudent = await api('GET', '/api/state/college', { token: stu.token });
+  assert.equal(asStudent.json.data.students.length, 1);
+  assert.equal(asStudent.json.data.students[0].id, 'S1');
+  assert.equal(asStudent.json.data.fees, undefined);
+  assert.equal(asStudent.json.data.holidays.length, 1);
+});
