@@ -12583,15 +12583,30 @@ ${riskPct}% of student base</div></div>
   </div>`;
         }
 
+        async function loadAdmClinic() {
+            try {
+                const r = await backendFetch('/api/admin/clinic');
+                window._admClinicVisits = r.visits || [];
+                window._admClinicError = '';
+            } catch (e) {
+                window._admClinicError = e.message || String(e);
+            }
+            window._admClinicLoaded = true;
+            if (currentPage === 'adm_clinic') renderPage();
+        }
+
         function renderAdmClinic(el) {
+            if (!window._admClinicLoaded) { loadAdmClinic(); }
+            const visits = window._admClinicVisits;
+            const today = new Date().toISOString().slice(0, 10);
             el.innerHTML = `
   <div class="page-title">🏥 Campus Health & Clinic Dashboard</div>
   <div class="page-sub">Log walk-in clinic visits and track common concerns</div>
-  <div class="alert alert-warn" style="margin-bottom:1rem;font-size:0.76rem">🟡 Prototype module — visit records below live only in this browser session (no backend clinic system is wired up yet). Nothing is stored permanently or sent to a server.</div>
+  ${window._admClinicError ? `<div class="alert alert-warn" style="margin-bottom:1rem;font-size:0.76rem">⚠️ ${escapeHtml(window._admClinicError)} — sign in with a verified admin account to save visits.</div>` : '<div class="alert alert-success" style="margin-bottom:1rem;font-size:0.76rem">🟢 Visits are saved to the database (admin only) and kept across restarts.</div>'}
   <div class="grid3" style="margin-bottom:1rem">
-    <div class="stat-card"><div class="stat-label">Visits Logged</div><div class="stat-value" style="color:var(--cyan)">${window._admClinicVisits.length}</div></div>
-    <div class="stat-card"><div class="stat-label">Today</div><div class="stat-value" style="color:var(--green)">${window._admClinicVisits.filter(v => v.date === new Date().toISOString().slice(0, 10)).length}</div></div>
-    <div class="stat-card"><div class="stat-label">Follow-ups Pending</div><div class="stat-value" style="color:var(--gold)">${window._admClinicVisits.filter(v => v.followUp).length}</div></div>
+    <div class="stat-card"><div class="stat-label">Visits Logged</div><div class="stat-value" style="color:var(--cyan)">${visits.length}</div></div>
+    <div class="stat-card"><div class="stat-label">Today</div><div class="stat-value" style="color:var(--green)">${visits.filter(v => v.date === today).length}</div></div>
+    <div class="stat-card"><div class="stat-label">Follow-ups Pending</div><div class="stat-value" style="color:var(--gold)">${visits.filter(v => v.followUp).length}</div></div>
   </div>
   <div class="card">
     <div class="card-title">Log a Visit</div>
@@ -12607,23 +12622,32 @@ ${riskPct}% of student base</div></div>
     <div class="card-title">Visit Log</div>
     <div class="table-wrap"><table>
       <tr><th>Date</th><th>Student</th><th>Reason</th><th>Action</th><th>Follow-up</th></tr>
-      ${window._admClinicVisits.length ? window._admClinicVisits.slice().reverse().map(v => `<tr>
-        <td>${v.date}</td><td>${escapeHtml(v.student)}</td><td>${escapeHtml(v.reason)}</td>
+      ${visits.length ? visits.map(v => `<tr>
+        <td>${escapeHtml(v.date)}</td><td>${escapeHtml(v.student)}</td><td>${escapeHtml(v.reason)}</td>
         <td style="font-size:0.75rem;color:var(--text2)">${escapeHtml(v.action || '—')}</td>
-        <td>${v.followUp ? '<span class="badge badge-gold">Pending</span>' : '<span class="badge badge-green">None</span>'}</td>
-      </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--text2)">No visits logged this session.</td></tr>'}
+        <td>${v.followUp ? `<span class="badge badge-gold">Pending</span> <button class="btn btn-sm" onclick="resolveAdmClinicVisit(${Number(v.id)})">Done</button>` : '<span class="badge badge-green">None</span>'}</td>
+      </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;color:var(--text2)">No visits logged yet.</td></tr>'}
     </table></div>
   </div>`;
         }
 
-        function logAdmClinicVisit() {
+        async function logAdmClinicVisit() {
             const student = document.getElementById('admClinicStudent')?.value?.trim();
             const reason = document.getElementById('admClinicReason')?.value?.trim();
             const action = document.getElementById('admClinicAction')?.value?.trim();
             const followUp = document.getElementById('admClinicFollowUp')?.checked || false;
             if (!student || !reason) { alert('Student and reason are required.'); return; }
-            window._admClinicVisits.push({ date: new Date().toISOString().slice(0, 10), student, reason, action, followUp });
-            if (currentPage === 'adm_clinic') renderPage();
+            try {
+                await backendFetch('/api/admin/clinic', { method: 'POST', body: JSON.stringify({ student, reason, action, followUp }) });
+                await loadAdmClinic();
+            } catch (e) { alert(e.message || 'Could not save visit'); }
+        }
+
+        async function resolveAdmClinicVisit(id) {
+            try {
+                await backendFetch('/api/admin/clinic/' + id + '/resolve', { method: 'PATCH' });
+                await loadAdmClinic();
+            } catch (e) { alert(e.message || 'Could not update visit'); }
         }
 
         // ============================================================

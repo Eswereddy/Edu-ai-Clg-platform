@@ -175,3 +175,22 @@ test('security headers and gzip are enabled; malformed JSON returns clean JSON e
   assert.equal(bad.status, 400);
   assert.equal((await bad.json()).ok, false);
 });
+
+test('clinic visits are admin-only and persist in the database', async () => {
+  const admin = await signup('admin', 'boot@admin.t');
+  const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass123' } })).json.token;
+  const stu = await signup('student', 'clinic-stu@t.t');
+
+  assert.equal((await api('GET', '/api/admin/clinic')).status, 401);
+  assert.equal((await api('GET', '/api/admin/clinic', { token: stu.token })).status, 403);
+  assert.equal((await api('POST', '/api/admin/clinic', { token: stu.token, body: { student: 'a', reason: 'b' } })).status, 403);
+
+  assert.equal((await api('POST', '/api/admin/clinic', { token: adminToken, body: { student: '', reason: 'x' } })).status, 400);
+  const made = await api('POST', '/api/admin/clinic', { token: adminToken, body: { student: 'Ravi', reason: 'Headache', action: 'Rest', followUp: true } });
+  assert.equal(made.status, 201);
+  const list = await api('GET', '/api/admin/clinic', { token: adminToken });
+  assert.equal(list.json.visits.length, 1);
+  assert.equal(list.json.visits[0].followUp, true);
+  assert.equal((await api('PATCH', `/api/admin/clinic/${made.json.visit.id}/resolve`, { token: adminToken })).status, 200);
+  assert.equal((await api('GET', '/api/admin/clinic', { token: adminToken })).json.visits[0].followUp, false);
+});
