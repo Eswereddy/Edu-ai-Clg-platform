@@ -3015,6 +3015,7 @@
             document.getElementById('userProfId').textContent = activeAuthUser?.id ? `ID: ${activeAuthUser.id}` : '';
             buildSidebar(); renderPage();
             if (typeof pullCollegeState === 'function') pullCollegeState();
+            if (typeof loadMySpace === 'function') { window._startPageApplied = false; loadMySpace(); }
         }
 
         function goLanding() {
@@ -3153,6 +3154,7 @@
                 adm_alumni_crm: renderAdmAlumniCrm,
                 adm_clinic: renderAdmClinic,
                 adm_staff_access: renderAdmStaffAccess,
+                my_space: renderMySpace,
             };
             if (map[currentPage]) map[currentPage](area);
             else area.innerHTML = `<div class="page-title">${currentPage}</div>`;
@@ -3173,6 +3175,251 @@
             if (currentPortal === 'admin') return renderAdminDash(el);
             if (currentPortal === 'aiadmin') return renderAIAdminDash(el);
         }
+
+        // ============================================================
+        // PERSONAL SPACE — per-user workspace stored in the database:
+        // time-of-day greeting + quote, daily streak, tasks, notes, pinned
+        // pages, preferences and recent sign-ins. Every account sees only its own.
+        // ============================================================
+        const GREETING_QUOTES = {
+            morning: {
+                calm: ['A quiet morning is a good place to begin something that matters.', 'Start gently — the day will meet you where you are.', 'One clear intention is enough to set the whole day.'],
+                energetic: ['Fresh day, fresh score. Make the first hour count.', 'The early start is your unfair advantage — use it.', 'Open the laptop, open the door, open the possibilities.'],
+                wisdom: ['What you do first each morning teaches your mind what matters.', 'A good day is built, one small decision at a time.', 'Plans made at sunrise get kept at sunset.']
+            },
+            afternoon: {
+                calm: ['Pause, breathe, then continue — steady beats rushed.', 'Half the day is behind you; the better half of effort is ahead.', 'Water, a stretch, and one task finished well.'],
+                energetic: ['The middle of the day is where champions pull ahead.', 'Energy dips are normal — momentum is a choice.', 'Finish one hard thing before the clock moves again.'],
+                wisdom: ['Consistency in the dull hours is what others never see.', 'Skill is just attention, repeated patiently.', 'The afternoon rewards those who simply keep going.']
+            },
+            evening: {
+                calm: ['Let the day settle — you did more than you noticed.', 'Review kindly, plan simply, rest honestly.', 'A calm evening makes tomorrow lighter.'],
+                energetic: ['One more focused hour can change this whole week.', 'Close the day strong — tick off what is left.', 'Evenings are where good habits become identity.'],
+                wisdom: ['What you revise tonight, you remember tomorrow.', 'Progress is quiet; it adds up while you are not looking.', 'Gratitude at day\'s end turns effort into strength.']
+            },
+            night: {
+                calm: ['Rest is part of the work. Sleep well, learn better.', 'The best thing you can do for tomorrow is rest tonight.', 'Put the day down gently — it has done its job.'],
+                energetic: ['Late-night grind? Keep it short, then sleep like a pro.', 'Tomorrow\'s you will thank tonight\'s discipline — and tonight\'s sleep.', 'Finish the one thing, then switch off the screen.'],
+                wisdom: ['Even the brightest minds need the dark to recharge.', 'Sleep is where learning becomes memory.', 'The night is for rest; the answers will be there at sunrise.']
+            }
+        };
+
+        function timeSlot(d = new Date()) {
+            const h = d.getHours();
+            if (h >= 5 && h < 12) return 'morning';
+            if (h >= 12 && h < 17) return 'afternoon';
+            if (h >= 17 && h < 21) return 'evening';
+            return 'night';
+        }
+        const SLOT_META = {
+            morning: { hello: 'Good Morning', icon: '🌅', grad: 'linear-gradient(135deg,rgba(255,183,77,.22),rgba(255,112,67,.12))' },
+            afternoon: { hello: 'Good Afternoon', icon: '☀️', grad: 'linear-gradient(135deg,rgba(66,165,245,.2),rgba(38,198,218,.12))' },
+            evening: { hello: 'Good Evening', icon: '🌇', grad: 'linear-gradient(135deg,rgba(171,71,188,.2),rgba(255,138,101,.12))' },
+            night: { hello: 'Good Night', icon: '🌙', grad: 'linear-gradient(135deg,rgba(57,73,171,.25),rgba(38,50,56,.2))' }
+        };
+
+        function localDay(d = new Date()) {
+            return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        }
+        function hashStr(str) { let h = 0; for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0; return h; }
+
+        window._mySpace = window._mySpace || { loaded: false, space: { tasks: [], notes: [], pinned: [], prefs: {} }, streak: { count: 0, best: 0 }, lastLogin: null, recentLogins: [], loginCount: 0, local: false, saveTimer: null, error: '' };
+
+        function mySpaceLocalKey() { return 'eduai_myspace_' + String(activeAuthUser?.id || currentPortal || 'guest').toLowerCase(); }
+
+        function ensureSpaceShape(sp) {
+            sp = sp || {};
+            sp.tasks = Array.isArray(sp.tasks) ? sp.tasks : [];
+            sp.notes = Array.isArray(sp.notes) ? sp.notes : [];
+            sp.pinned = Array.isArray(sp.pinned) ? sp.pinned : [];
+            sp.prefs = sp.prefs || {};
+            return sp;
+        }
+
+        async function loadMySpace() {
+            const ms = window._mySpace;
+            const sess = getBackendAuthSession();
+            ms.error = '';
+            if (sess?.token) {
+                try {
+                    const r = await backendFetch('/api/me/space');
+                    ms.space = ensureSpaceShape(r.space);
+                    ms.lastLogin = r.lastLogin; ms.recentLogins = r.recentLogins || []; ms.loginCount = r.loginCount || 0;
+                    ms.streak = r.streak || ms.streak; ms.local = false;
+                    try {
+                        const c = await backendFetch('/api/me/checkin', { method: 'POST', body: JSON.stringify({ day: localDay() }) });
+                        ms.streak = c.streak;
+                    } catch (e) { /* streak is optional */ }
+                } catch (e) { ms.error = e.message || String(e); ms.local = true; }
+            } else { ms.local = true; }
+            if (ms.local) {
+                try { ms.space = ensureSpaceShape(JSON.parse(localStorage.getItem(mySpaceLocalKey()) || '{}')); } catch (e) { ms.space = ensureSpaceShape({}); }
+            }
+            ms.loaded = true;
+            if (!window._startPageApplied) {
+                window._startPageApplied = true;
+                const sp = ms.space.prefs.startPage;
+                if (sp && sp !== 'dashboard' && PORTALS[currentPortal]?.nav.some(sec => sec.items.some(i => i.id === sp))) { navTo(sp); return; }
+            }
+            if (currentPage === 'dashboard' || currentPage === 'my_space') renderPage();
+        }
+
+        function saveMySpace() {
+            const ms = window._mySpace;
+            clearTimeout(ms.saveTimer);
+            ms.saveTimer = setTimeout(async () => {
+                if (ms.local) { try { localStorage.setItem(mySpaceLocalKey(), JSON.stringify(ms.space)); } catch (e) { /* ignore */ } return; }
+                try { const r = await backendFetch('/api/me/space', { method: 'PUT', body: JSON.stringify({ space: ms.space }) }); ms.space = ensureSpaceShape(r.space); ms.error = ''; }
+                catch (e) { ms.error = e.message || String(e); }
+            }, 600);
+        }
+
+        function greetingName() {
+            const ms = window._mySpace;
+            const raw = ms.space?.prefs?.displayName || activeAuthUser?.name || PORTALS[currentPortal]?.name || 'Friend';
+            return String(raw).replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, m => m).split(' ').slice(0, 2).join(' ');
+        }
+
+        function pickQuote() {
+            const ms = window._mySpace;
+            const slot = timeSlot();
+            const style = ms.space?.prefs?.quoteStyle || 'calm';
+            const list = GREETING_QUOTES[slot][style] || GREETING_QUOTES[slot].calm;
+            const seed = hashStr(String(activeAuthUser?.id || activeAuthUser?.name || 'guest') + localDay() + slot);
+            return list[seed % list.length];
+        }
+
+        function buildGreetingHTML() {
+            const ms = window._mySpace;
+            const slot = timeSlot();
+            const meta = SLOT_META[slot];
+            const now = new Date();
+            const dateStr = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+            const quote = pickQuote();
+            const showQuote = ms.space?.prefs?.showQuote !== false;
+            const openTasks = (ms.space?.tasks || []).filter(t => !t.done);
+            const today = localDay();
+            const dueSoon = openTasks.filter(t => t.due && t.due <= today).length;
+            const last = ms.lastLogin ? new Date(ms.lastLogin.replace(' ', 'T') + 'Z').toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
+            const nav = PORTALS[currentPortal]?.nav.flatMap(s => s.items) || [];
+            const pins = (ms.space?.pinned || []).map(id => nav.find(i => i.id === id)).filter(Boolean);
+            const isFav = (ms.space?.prefs?.favoriteQuotes || []).includes(quote);
+            return `<div id="greetingCard" class="card" style="margin-bottom:1rem;background:${meta.grad};border:1px solid var(--border)">
+  <div style="display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;align-items:flex-start">
+    <div style="min-width:220px">
+      <div style="font-size:1.35rem;font-weight:700">${meta.icon} ${meta.hello}, ${escapeHtml(greetingName())}!</div>
+      <div style="font-size:0.78rem;color:var(--text2);margin-top:0.2rem">${escapeHtml(dateStr)}${last ? ` · Last sign-in ${escapeHtml(last)}` : ''}</div>
+      ${showQuote ? `<div style="margin-top:0.7rem;font-size:0.92rem;font-style:italic;line-height:1.5">“${escapeHtml(quote)}” <button class="btn btn-sm" style="padding:0 0.4rem" title="Save to favourites" onclick="toggleFavQuote(${JSON.stringify(quote).replace(/"/g, '&quot;')})">${isFav ? '❤️' : '🤍'}</button></div>` : ''}
+    </div>
+    <div style="display:flex;gap:0.6rem;flex-wrap:wrap">
+      <div class="stat-card" style="min-width:92px;text-align:center"><div class="stat-label">🔥 Streak</div><div class="stat-value" style="color:var(--gold)">${ms.streak?.count || 0}<span style="font-size:0.7rem"> d</span></div></div>
+      <div class="stat-card" style="min-width:92px;text-align:center;cursor:pointer" onclick="navTo('my_space')"><div class="stat-label">✅ To-do</div><div class="stat-value" style="color:var(--cyan)">${openTasks.length}</div>${dueSoon ? `<div style="font-size:0.65rem;color:var(--red,#e57373)">${dueSoon} due</div>` : ''}</div>
+    </div>
+  </div>
+  ${pins.length ? `<div style="margin-top:0.8rem;display:flex;gap:0.4rem;flex-wrap:wrap">${pins.map(p => `<button class="btn btn-sm" onclick="navTo('${p.id}')">${p.icon} ${escapeHtml(p.label)}</button>`).join('')}</div>` : ''}
+</div>`;
+        }
+
+        function toggleFavQuote(q) {
+            const prefs = window._mySpace.space.prefs;
+            prefs.favoriteQuotes = prefs.favoriteQuotes || [];
+            const i = prefs.favoriteQuotes.indexOf(q);
+            if (i >= 0) prefs.favoriteQuotes.splice(i, 1); else prefs.favoriteQuotes.push(q);
+            saveMySpace(); renderPage();
+        }
+
+        // wrap the existing dashboards: greeting first, everything else unchanged
+        const _renderDashboardBase = renderDashboard;
+        renderDashboard = function (el) {
+            _renderDashboardBase(el);
+            try { el.insertAdjacentHTML('afterbegin', buildGreetingHTML()); } catch (e) { /* greeting is optional */ }
+        };
+
+        function renderMySpace(el) {
+            const ms = window._mySpace;
+            const sp = ms.space = ensureSpaceShape(ms.space);
+            const nav = (PORTALS[currentPortal]?.nav || []).flatMap(s => s.items);
+            const today = localDay();
+            const task = t => `<div style="display:flex;gap:0.5rem;align-items:center;padding:0.3rem 0;border-bottom:1px solid var(--border)">
+  <input type="checkbox" ${t.done ? 'checked' : ''} onchange="toggleMyTask('${t.id}')" />
+  <span style="flex:1;${t.done ? 'text-decoration:line-through;color:var(--text2)' : ''}">${escapeHtml(t.text)}</span>
+  ${t.due ? `<span class="badge ${!t.done && t.due <= today ? 'badge-gold' : 'badge-green'}">${escapeHtml(t.due)}</span>` : ''}
+  <button class="btn btn-sm" onclick="deleteMyTask('${t.id}')">✕</button></div>`;
+            el.innerHTML = `
+  <div class="page-title">🌟 My Space</div>
+  <div class="page-sub">Your own workspace — saved to your account and kept across devices</div>
+  ${ms.local ? `<div class="alert alert-warn" style="font-size:0.76rem;margin-bottom:1rem">⚠️ Not signed in to the server — saved on this browser only.${ms.error ? ' (' + escapeHtml(ms.error) + ')' : ''}</div>` : '<div class="alert alert-success" style="font-size:0.76rem;margin-bottom:1rem">🟢 Saved to your account.</div>'}
+  <div class="grid3" style="margin-bottom:1rem">
+    <div class="stat-card"><div class="stat-label">🔥 Current streak</div><div class="stat-value" style="color:var(--gold)">${ms.streak?.count || 0} days</div></div>
+    <div class="stat-card"><div class="stat-label">🏅 Best streak</div><div class="stat-value" style="color:var(--green)">${ms.streak?.best || 0} days</div></div>
+    <div class="stat-card"><div class="stat-label">🔐 Sign-ins</div><div class="stat-value" style="color:var(--cyan)">${ms.loginCount || 0}</div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><div class="card-title">✅ My To-do</div>
+      <div style="display:flex;gap:0.4rem;margin-bottom:0.5rem"><input class="form-input" id="myTaskText" placeholder="Add a task…" onkeydown="if(event.key==='Enter')addMyTask()" /><input class="form-input" type="date" id="myTaskDue" style="max-width:150px" /><button class="btn btn-primary btn-sm" onclick="addMyTask()">Add</button></div>
+      ${sp.tasks.length ? sp.tasks.map(task).join('') : '<div style="color:var(--text2);font-size:0.8rem">Nothing yet — add your first task.</div>'}
+    </div>
+    <div class="card"><div class="card-title">📝 Quick Notes</div>
+      <input class="form-input" id="myNoteTitle" placeholder="Title" style="margin-bottom:0.3rem" />
+      <textarea class="form-input" id="myNoteBody" rows="3" placeholder="Write something…"></textarea>
+      <button class="btn btn-primary btn-sm" style="margin:0.4rem 0" onclick="addMyNote()">Save note</button>
+      ${sp.notes.slice().reverse().map(n => `<div style="border-top:1px solid var(--border);padding:0.4rem 0"><div style="display:flex;justify-content:space-between"><strong style="font-size:0.85rem">${escapeHtml(n.title || 'Untitled')}</strong><button class="btn btn-sm" onclick="deleteMyNote('${n.id}')">✕</button></div><div style="font-size:0.78rem;color:var(--text2);white-space:pre-wrap">${escapeHtml(n.body)}</div></div>`).join('')}
+    </div>
+  </div>
+  <div class="grid2" style="margin-top:1rem">
+    <div class="card"><div class="card-title">⭐ Pinned shortcuts</div>
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.6rem">${sp.pinned.map(id => nav.find(i => i.id === id)).filter(Boolean).map(p => `<span class="badge badge-green" style="cursor:pointer" onclick="unpinMyPage('${p.id}')" title="Click to remove">${p.icon} ${escapeHtml(p.label)} ✕</span>`).join('') || '<span style="color:var(--text2);font-size:0.8rem">No pins yet.</span>'}</div>
+      <select class="form-input" id="myPinSelect" onchange="pinMyPage(this.value)"><option value="">+ Pin a page to your dashboard…</option>${nav.filter(i => i.id !== 'dashboard' && i.id !== 'my_space' && !sp.pinned.includes(i.id)).map(i => `<option value="${i.id}">${i.icon} ${escapeHtml(i.label)}</option>`).join('')}</select>
+    </div>
+    <div class="card"><div class="card-title">🎨 Preferences</div>
+      <div class="form-group"><div class="form-label">Display name</div><input class="form-input" id="myPrefName" value="${escapeHtml(sp.prefs.displayName || '')}" placeholder="${escapeHtml(activeAuthUser?.name || '')}" onchange="saveMyPrefs()" /></div>
+      <div class="form-group"><div class="form-label">Open this page after sign-in</div><select class="form-input" id="myPrefStart" onchange="saveMyPrefs()">${nav.map(i => `<option value="${i.id}" ${((sp.prefs.startPage || 'dashboard') === i.id) ? 'selected' : ''}>${i.icon} ${escapeHtml(i.label)}</option>`).join('')}</select></div>
+      <div class="form-group"><div class="form-label">Quote style</div><select class="form-input" id="myPrefStyle" onchange="saveMyPrefs()">${['calm', 'energetic', 'wisdom'].map(s => `<option value="${s}" ${((sp.prefs.quoteStyle || 'calm') === s) ? 'selected' : ''}>${s[0].toUpperCase() + s.slice(1)}</option>`).join('')}</select></div>
+      <label style="display:flex;gap:0.4rem;align-items:center;font-size:0.8rem"><input type="checkbox" id="myPrefQuote" ${sp.prefs.showQuote !== false ? 'checked' : ''} onchange="saveMyPrefs()" /> Show greeting quote</label>
+    </div>
+  </div>
+  ${(sp.prefs.favoriteQuotes || []).length ? `<div class="card" style="margin-top:1rem"><div class="card-title">❤️ Favourite quotes</div>${sp.prefs.favoriteQuotes.map(q => `<div style="font-style:italic;font-size:0.85rem;padding:0.2rem 0">“${escapeHtml(q)}”</div>`).join('')}</div>` : ''}
+  <div class="card" style="margin-top:1rem"><div class="card-title">🔐 Recent sign-ins</div>
+    <div class="table-wrap"><table><tr><th>When</th><th>Method</th></tr>
+    ${(ms.recentLogins || []).length ? ms.recentLogins.map(l => `<tr><td>${escapeHtml(new Date(String(l.created_at).replace(' ', 'T') + 'Z').toLocaleString())}</td><td>${escapeHtml(l.method)}</td></tr>`).join('') : '<tr><td colspan="2" style="color:var(--text2)">No sign-in history yet.</td></tr>'}
+    </table></div>
+    <div style="font-size:0.72rem;color:var(--text2);margin-top:0.4rem">Don't recognise a sign-in? Change your password and tell your admin.</div>
+  </div>`;
+        }
+
+        function addMyTask() {
+            const text = document.getElementById('myTaskText')?.value?.trim();
+            if (!text) return;
+            const due = document.getElementById('myTaskDue')?.value || '';
+            window._mySpace.space.tasks.unshift({ id: 't' + Date.now(), text, done: false, due });
+            saveMySpace(); renderPage();
+        }
+        function toggleMyTask(id) { const t = window._mySpace.space.tasks.find(x => x.id === id); if (t) { t.done = !t.done; saveMySpace(); renderPage(); } }
+        function deleteMyTask(id) { const sp = window._mySpace.space; sp.tasks = sp.tasks.filter(x => x.id !== id); saveMySpace(); renderPage(); }
+        function addMyNote() {
+            const title = document.getElementById('myNoteTitle')?.value?.trim();
+            const body = document.getElementById('myNoteBody')?.value?.trim();
+            if (!title && !body) return;
+            window._mySpace.space.notes.push({ id: 'n' + Date.now(), title, body, at: new Date().toISOString() });
+            saveMySpace(); renderPage();
+        }
+        function deleteMyNote(id) { const sp = window._mySpace.space; sp.notes = sp.notes.filter(x => x.id !== id); saveMySpace(); renderPage(); }
+        function pinMyPage(id) { if (!id) return; const sp = window._mySpace.space; if (sp.pinned.length >= 12) return; if (!sp.pinned.includes(id)) sp.pinned.push(id); saveMySpace(); renderPage(); }
+        function unpinMyPage(id) { const sp = window._mySpace.space; sp.pinned = sp.pinned.filter(x => x !== id); saveMySpace(); renderPage(); }
+        function saveMyPrefs() {
+            const p = window._mySpace.space.prefs;
+            p.displayName = document.getElementById('myPrefName')?.value?.trim() || '';
+            p.startPage = document.getElementById('myPrefStart')?.value || 'dashboard';
+            p.quoteStyle = document.getElementById('myPrefStyle')?.value || 'calm';
+            p.showQuote = !!document.getElementById('myPrefQuote')?.checked;
+            saveMySpace();
+        }
+
+        // add the page to every portal's sidebar and make it routable
+        Object.values(PORTALS).forEach(cfg => {
+            const first = cfg.nav[0];
+            if (first && !first.items.some(i => i.id === 'my_space')) first.items.splice(1, 0, { id: 'my_space', icon: '🌟', label: 'My Space' });
+        });
 
         function renderPortalImpactPanel(portal) {
             const blocks = {
@@ -3223,7 +3470,7 @@
         function renderStudentDash(el) {
             const studentName = activeAuthUser?.name || DATA?.student?.name || 'Student';
             el.innerHTML = `
-  <div class="page-title">Good Morning, ${studentName} 👋</div>
+  <div class="page-title">Your Overview — ${studentName}</div>
   <div class="page-sub">Semester 5 · B.Tech CSE · 2024-25</div>
   <div class="grid4" style="margin-bottom:1rem">
     <div class="stat-card"><div class="stat-label">CGPA</div><div class="stat-value" style="color:var(--cyan)">8.4</div><div class="stat-change up">↑ 0.2 this sem</div></div>

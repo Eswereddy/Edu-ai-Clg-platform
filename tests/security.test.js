@@ -204,3 +204,35 @@ test('college state: staff write with version locking, students only see public 
   assert.equal(asStudent.json.data.fees, undefined);
   assert.equal(asStudent.json.data.holidays.length, 1);
 });
+
+test('personal space: per-user storage, validation, streak and login history', async () => {
+  const a = await signup('student', 'space-a@t.t');
+  const b = await signup('student', 'space-b@t.t');
+  assert.equal((await api('GET', '/api/me/space')).status, 401);
+
+  const put = await api('PUT', '/api/me/space', { token: a.token, body: { space: {
+    tasks: [{ id: 't1', text: 'Revise DBMS', due: '2026-12-10' }, { text: '' }, { text: 'bad date', due: 'tomorrow' }],
+    notes: [{ title: 'idea', body: 'build a thing' }],
+    pinned: ['marks'],
+    prefs: { displayName: 'Eswar', quoteStyle: 'nonsense', showQuote: false },
+  } } });
+  assert.equal(put.status, 200);
+  const mine = await api('GET', '/api/me/space', { token: a.token });
+  assert.equal(mine.json.space.tasks.length, 2);
+  assert.equal(mine.json.space.tasks[1].due, '');
+  assert.equal(mine.json.space.prefs.quoteStyle, 'calm');
+  assert.equal(mine.json.space.prefs.showQuote, false);
+  assert.ok(mine.json.loginCount >= 1);
+  assert.ok(mine.json.recentLogins.length >= 1);
+
+  const theirs = await api('GET', '/api/me/space', { token: b.token });
+  assert.equal(theirs.json.space.tasks.length, 0, 'another user must not see these tasks');
+
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: 'x' } })).status, 400);
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-01' } })).json.streak.count, 1);
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-01' } })).json.streak.count, 1);
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-02' } })).json.streak.count, 2);
+  const gap = await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-05' } });
+  assert.equal(gap.json.streak.count, 1);
+  assert.equal(gap.json.streak.best, 2);
+});

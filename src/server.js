@@ -456,6 +456,7 @@ app.use('/api/admin/broadcast', adminBroadcastRoutes);
 app.use('/api/admin/audit', adminAuditRoutes);
 app.use('/api/admin/backup', require('./routes/backupRoutes'));
 app.use('/api/state', require('./routes/collegeStateRoutes'));
+app.use('/api/me', require('./routes/meRoutes'));
 
 // AI-Admin Portal-only additions (this pass) — see requires above.
 app.use('/api/ai-admin/governance', aiGovernanceRoutes);
