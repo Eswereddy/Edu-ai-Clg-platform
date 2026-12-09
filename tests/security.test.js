@@ -176,6 +176,67 @@ test('security headers and gzip are enabled; malformed JSON returns clean JSON e
   assert.equal((await bad.json()).ok, false);
 });
 
+test('college state: staff write with version locking, students only see public data and their own row', async () => {
+  const admin = await signup('admin', 'boot@admin.t');
+  const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass123' } })).json.token;
+  const stu = await signup('student', 'me@college.t');
+  const doc = {
+    holidays: [{ name: 'Diwali', date: '2026-11-08' }],
+    students: [{ id: 'S1', name: 'Me', email: 'me@college.t' }, { id: 'S2', name: 'Other', email: 'other@college.t', phone: '999' }],
+    fees: [{ term: 'Sem 1', amount: 1 }],
+    evil: { x: 1 },
+  };
+  assert.equal((await api('GET', '/api/state/college')).status, 401);
+  assert.equal((await api('PUT', '/api/state/college', { token: stu.token, body: { baseVersion: 0, data: doc } })).status, 403);
+
+  const first = await api('PUT', '/api/state/college', { token: adminToken, body: { baseVersion: 0, data: doc } });
+  assert.equal(first.status, 200);
+  assert.equal(first.json.version, 1);
+  const stale = await api('PUT', '/api/state/college', { token: adminToken, body: { baseVersion: 0, data: doc } });
+  assert.equal(stale.status, 409);
+
+  const asAdmin = await api('GET', '/api/state/college', { token: adminToken });
+  assert.equal(asAdmin.json.data.students.length, 2);
+  assert.equal(asAdmin.json.data.evil, undefined);
+  const asStudent = await api('GET', '/api/state/college', { token: stu.token });
+  assert.equal(asStudent.json.data.students.length, 1);
+  assert.equal(asStudent.json.data.students[0].id, 'S1');
+  assert.equal(asStudent.json.data.fees, undefined);
+  assert.equal(asStudent.json.data.holidays.length, 1);
+});
+
+test('personal space: per-user storage, validation, streak and login history', async () => {
+  const a = await signup('student', 'space-a@t.t');
+  const b = await signup('student', 'space-b@t.t');
+  assert.equal((await api('GET', '/api/me/space')).status, 401);
+
+  const put = await api('PUT', '/api/me/space', { token: a.token, body: { space: {
+    tasks: [{ id: 't1', text: 'Revise DBMS', due: '2026-12-10' }, { text: '' }, { text: 'bad date', due: 'tomorrow' }],
+    notes: [{ title: 'idea', body: 'build a thing' }],
+    pinned: ['marks'],
+    prefs: { displayName: 'Eswar', quoteStyle: 'nonsense', showQuote: false },
+  } } });
+  assert.equal(put.status, 200);
+  const mine = await api('GET', '/api/me/space', { token: a.token });
+  assert.equal(mine.json.space.tasks.length, 2);
+  assert.equal(mine.json.space.tasks[1].due, '');
+  assert.equal(mine.json.space.prefs.quoteStyle, 'calm');
+  assert.equal(mine.json.space.prefs.showQuote, false);
+  assert.ok(mine.json.loginCount >= 1);
+  assert.ok(mine.json.recentLogins.length >= 1);
+
+  const theirs = await api('GET', '/api/me/space', { token: b.token });
+  assert.equal(theirs.json.space.tasks.length, 0, 'another user must not see these tasks');
+
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: 'x' } })).status, 400);
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-01' } })).json.streak.count, 1);
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-01' } })).json.streak.count, 1);
+  assert.equal((await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-02' } })).json.streak.count, 2);
+  const gap = await api('POST', '/api/me/checkin', { token: a.token, body: { day: '2026-12-05' } });
+  assert.equal(gap.json.streak.count, 1);
+  assert.equal(gap.json.streak.best, 2);
+});
+
 test('clinic visits are admin-only and persist in the database', async () => {
   const admin = await signup('admin', 'boot@admin.t');
   const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass123' } })).json.token;

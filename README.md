@@ -329,3 +329,20 @@ Render's free tier wipes the disk on every deploy, restart and idle spin-down. S
 `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY`, `BACKUP_S3_ENDPOINT`, optional `BACKUP_S3_REGION` (default `auto`), `BACKUP_PREFIX`, `BACKUP_INTERVAL_MIN`.
 
 Admins can check it at `GET /api/admin/backup/status` and force a snapshot with `POST /api/admin/backup/run`. A dated copy of each day's newest snapshot is kept under `<prefix>/daily/` for rollback.
+
+## Enterprise data layer
+
+- **Migrations** — `src/migrations/NNN_name.js` run once, in order, in a transaction (`npm run migrate`, `npm run migrate:status`). Applied versions are stored in `schema_migrations` and `PRAGMA user_version`. Admin view: `GET /api/admin/system/schema`.
+- **Field encryption** — health records (clinic) and staff bank/PAN numbers are AES-256-GCM encrypted at rest (`src/crypto.js`). Set `DATA_ENCRYPTION_KEY` (32 bytes, base64: `openssl rand -base64 32`). To rotate, put the new key in `DATA_ENCRYPTION_KEY` and the old one in `DATA_ENCRYPTION_KEY_PREVIOUS`.
+- **Tamper-evident audit** — every audit event stores IP/user agent and a hash chained to the previous event; sensitive reads are logged. Verify with `GET /api/admin/audit/verify` (Admin → Staff Access & Backup → "Verify audit trail").
+- **Backups with point-in-time restore** — snapshots every `BACKUP_SNAPSHOT_MIN` (default 15) min are integrity-checked before upload, kept with retention (all for 6 h, hourly for 2 days, daily for 35 days, monthly for ~13 months) and verified daily. `npm run restore:list`; `npm run restore:at -- 2026-12-08T10:00:00Z --target data/restored.db`.
+- **Data rights** — `GET /api/me/export` downloads everything stored about the signed-in account; admins can anonymise an account with `POST /api/admin/system/users/:id/erase`.
+- **Postgres path** — all SQL goes through `src/db.js`; this layer (migrations, encryption, audit, backups) is storage-agnostic so the engine can be swapped later without redoing the features.
+
+## WhatsApp & admissions growth
+
+- **WhatsApp Center** (Admin → PLUS): attendance alerts, fee reminders, broadcasts, message log. Only people who opted in (My Space → WhatsApp alerts) are messaged; `STOP`/`START` replies are honoured. Phone numbers and message bodies are encrypted at rest.
+- **Two modes** — *Link mode* (default, free, no setup): messages are prepared as `wa.me` links staff tap to send. *Cloud mode*: set `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET` (Meta WhatsApp Cloud API; the test number is free). Webhook URL: `https://<your-app>/api/whatsapp/webhook`, subscribe to `messages`. Optional `WHATSAPP_TEMPLATE_NAME` for messages outside the 24-hour window, `WHATSAPP_DEFAULT_COUNTRY_CODE` (default `91`).
+- **Parent bot** — a registered number can text `ATTENDANCE`, `FEES` or `MARKS` and gets its own linked child's data; unknown numbers get no reply. Webhook requests must carry a valid `X-Hub-Signature-256`.
+- **Admissions & Leads** (Admin → PLUS) + public page `/enquiry.html`: enquiries become tracked leads (new → contacted → visit → applied → admitted), with follow-up dates, notes, funnel stats and one-tap WhatsApp. Duplicate phones merge into one lead; a hidden honeypot field and rate limit (`ENQUIRY_MAX_PER_HOUR`) stop spam.
+- **Referrals** — every signed-in user has a referral link in My Space; leads that arrive through it are credited to the student (top referrers shown in Leads). Set `PUBLIC_BASE_URL` so links are absolute, and optional `WHATSAPP_COLLEGE_NUMBER` for a "chat with admissions" link after submitting.

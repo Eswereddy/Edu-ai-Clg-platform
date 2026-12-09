@@ -19,6 +19,7 @@
 const crypto = require('crypto');
 const PDFDocument = require('pdfkit');
 const { db } = require('./db');
+const { encrypt, decrypt } = require('./crypto');
 const payroll = require('./payroll');
 
 db.exec(`
@@ -73,17 +74,20 @@ function upsertBankDetails({ userId, bankName, accountNumber, ifsc, pan }) {
     db.prepare(
       `UPDATE staff_bank_details SET bank_name = ?, account_number = ?, ifsc = ?, pan = ?, updated_at = datetime('now')
        WHERE user_id = ?`
-    ).run(bankName ?? existing.bank_name, accountNumber ?? existing.account_number, ifsc ?? existing.ifsc, pan ?? existing.pan, userId);
+    ).run(bankName ?? existing.bank_name, encrypt(accountNumber) ?? existing.account_number, ifsc ?? existing.ifsc, encrypt(pan) ?? existing.pan, userId);
   } else {
     db.prepare(
       'INSERT INTO staff_bank_details (user_id, bank_name, account_number, ifsc, pan) VALUES (?,?,?,?,?)'
-    ).run(userId, bankName || null, accountNumber || null, ifsc || null, pan || null);
+    ).run(userId, bankName || null, encrypt(accountNumber) || null, ifsc || null, encrypt(pan) || null);
   }
-  return db.prepare('SELECT * FROM staff_bank_details WHERE user_id = ?').get(userId);
+  return getBankDetails(userId);
 }
 
+// account_number and pan are encrypted at rest (src/crypto.js); callers always receive plaintext.
 function getBankDetails(userId) {
-  return db.prepare('SELECT * FROM staff_bank_details WHERE user_id = ?').get(userId) || null;
+  const row = db.prepare('SELECT * FROM staff_bank_details WHERE user_id = ?').get(userId);
+  if (!row) return null;
+  return { ...row, account_number: decrypt(row.account_number), pan: decrypt(row.pan) };
 }
 
 const VALID_REGIMES = new Set(['old', 'new']);

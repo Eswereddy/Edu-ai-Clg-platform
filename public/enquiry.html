@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admission Enquiry</title>
+<style>
+  :root { --bg:#0b1220; --card:#121b2e; --line:#243252; --text:#e8eefc; --muted:#93a1c4; --accent:#35d0ba; --err:#ff7b7b; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f3f6fb; --card:#fff; --line:#d9e1f0; --text:#14213d; --muted:#5b6b8c; --accent:#0a8f7a; --err:#c0392b; } }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; display:flex; justify-content:center; padding:24px 16px; }
+  main { width:100%; max-width:520px; }
+  h1 { font-size:1.6rem; margin:0 0 .25rem; }
+  p.sub { color:var(--muted); margin:0 0 1.25rem; }
+  form { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; display:grid; gap:14px; }
+  label { display:grid; gap:6px; font-size:.85rem; color:var(--muted); }
+  input, select, textarea { font:inherit; color:var(--text); background:transparent; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  input:focus, select:focus, textarea:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  select option { color:#000; }
+  .check { display:flex; gap:10px; align-items:flex-start; font-size:.85rem; }
+  .check input { margin-top:3px; }
+  button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:12px; background:var(--accent); color:#04201b; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  .msg { padding:12px; border-radius:10px; font-size:.9rem; display:none; }
+  .msg.ok { display:block; background:rgba(53,208,186,.15); border:1px solid var(--accent); }
+  .msg.err { display:block; background:rgba(255,123,123,.12); border:1px solid var(--err); color:var(--err); }
+  .hp { position:absolute; left:-9999px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>🎓 Admission Enquiry</h1>
+  <p class="sub">Tell us a little about you and our admissions team will get back to you.</p>
+  <form id="f" novalidate>
+    <label>Full name<input name="name" required maxlength="100" autocomplete="name"></label>
+    <label>Mobile number<input name="phone" required inputmode="tel" placeholder="98765 43210" autocomplete="tel"></label>
+    <label>Email (optional)<input name="email" type="email" maxlength="150" autocomplete="email"></label>
+    <label>Course of interest
+      <select name="course"><option value="">Select…</option><option>B.Tech CSE</option><option>B.Tech ECE</option><option>B.Tech EEE</option><option>B.Tech Mechanical</option><option>B.Tech Civil</option><option>MBA</option><option>MCA</option><option>Other</option></select>
+    </label>
+    <label>City<input name="city" maxlength="80" autocomplete="address-level2"></label>
+    <label>Questions or message (optional)<textarea name="message" rows="3" maxlength="1000"></textarea></label>
+    <div class="hp" aria-hidden="true"><label>Website<input name="website" tabindex="-1" autocomplete="off"></label></div>
+    <label class="check"><input type="checkbox" name="whatsappConsent"> <span>I agree to receive replies about my enquiry on WhatsApp. I can reply STOP anytime.</span></label>
+    <div id="msg" class="msg" role="status"></div>
+    <button id="go" type="submit">Submit enquiry</button>
+  </form>
+</main>
+<script>
+  const f = document.getElementById('f'), msg = document.getElementById('msg'), go = document.getElementById('go');
+  const params = new URLSearchParams(location.search);
+  function show(kind, text, link) {
+    msg.className = 'msg ' + kind; msg.textContent = text;
+    if (link) { msg.append(' '); const a = document.createElement('a'); a.href = link; a.textContent = 'Chat with admissions on WhatsApp'; a.target = '_blank'; a.rel = 'noopener'; msg.append(a); }
+  }
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(f).entries());
+    d.whatsappConsent = f.whatsappConsent.checked;
+    d.source = params.get('src') || 'website';
+    if (params.get('ref')) d.ref = params.get('ref');
+    if (!d.name || !d.phone) { show('err', 'Please enter your name and mobile number.'); return; }
+    go.disabled = true;
+    try {
+      const r = await fetch('/api/leads/enquiry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Something went wrong. Please try again.');
+      show('ok', j.message || 'Thank you!', j.chatLink);
+      f.reset();
+    } catch (err) { show('err', err.message); }
+    go.disabled = false;
+  });
+</script>
+</body>
+</html>
