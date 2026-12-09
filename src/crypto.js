@@ -60,9 +60,15 @@ function decrypt(value, env = process.env) {
   throw new Error('Cannot decrypt value: wrong or missing DATA_ENCRYPTION_KEY');
 }
 
+// Deterministic keyed hash so encrypted values (phone numbers) can still be looked up / de-duplicated.
+function hashIndex(value, env = process.env) {
+  const [key] = keyring(env);
+  return crypto.createHmac('sha256', key).update('idx:' + String(value)).digest('hex');
+}
+
 function maskTail(value, keep = 4) {
   const s = String(value ?? '');
   return s.length <= keep ? s : '•'.repeat(s.length - keep) + s.slice(-keep);
 }
 
-module.exports = { encrypt, decrypt, isEncrypted, maskTail };
+module.exports = { encrypt, decrypt, isEncrypted, maskTail, hashIndex };

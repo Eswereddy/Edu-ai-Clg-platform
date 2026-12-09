@@ -97,6 +97,15 @@ router.post('/checkin', (req, res) => {
   res.json({ ok: true, streak: { count, best, day } });
 });
 
+// My referral code / share link (growth: students bring friends to the admissions desk).
+router.get('/referral', (req, res) => {
+  const code = require('../leads').referralCodeFor(req.user.id);
+  const base = (process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+  const link = `${base}/enquiry.html?ref=${code}`;
+  const text = `Hi! I study at our college and love it. Check admissions here: ${link}`;
+  res.json({ ok: true, code, link, whatsappShare: `https://wa.me/?text=${encodeURIComponent(text)}` });
+});
+
 // Download everything stored about me (portable JSON).
 router.get('/export', (req, res) => {
   const out = rights.exportUser(req.user.id);

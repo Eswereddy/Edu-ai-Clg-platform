@@ -1592,6 +1592,7 @@
 
     <!-- LANDING -->
     <div id="landing">
+      <a href="/enquiry.html" style="position:fixed;top:14px;right:14px;z-index:50;padding:8px 14px;border-radius:999px;background:var(--cyan,#35d0ba);color:#04201b;font-weight:600;font-size:0.8rem;text-decoration:none">📩 Admission Enquiry</a>
         <div class="logo-area">
             <div class="logo-title">Edu<span>AI</span> Platform</div>
             <div class="logo-sub">Intelligent Academic Management System &mdash; Powered by AI</div>
@@ -3155,6 +3156,8 @@
                 adm_clinic: renderAdmClinic,
                 adm_staff_access: renderAdmStaffAccess,
                 my_space: renderMySpace,
+                adm_whatsapp: renderAdmWhatsApp,
+                adm_leads: renderAdmLeads,
             };
             if (map[currentPage]) map[currentPage](area);
             else area.innerHTML = `<div class="page-title">${currentPage}</div>`;
@@ -3256,6 +3259,7 @@
                 try { ms.space = ensureSpaceShape(JSON.parse(localStorage.getItem(mySpaceLocalKey()) || '{}')); } catch (e) { ms.space = ensureSpaceShape({}); }
             }
             ms.loaded = true;
+            loadMySpaceExtras();
             if (!window._startPageApplied) {
                 window._startPageApplied = true;
                 const sp = ms.space.prefs.startPage;
@@ -3378,6 +3382,7 @@
       <label style="display:flex;gap:0.4rem;align-items:center;font-size:0.8rem"><input type="checkbox" id="myPrefQuote" ${sp.prefs.showQuote !== false ? 'checked' : ''} onchange="saveMyPrefs()" /> Show greeting quote</label>
     </div>
   </div>
+  <div class="grid2" style="margin-top:1rem">${whatsappCardHtml(ms)}${referralCardHtml(ms)}</div>
   ${(sp.prefs.favoriteQuotes || []).length ? `<div class="card" style="margin-top:1rem"><div class="card-title">❤️ Favourite quotes</div>${sp.prefs.favoriteQuotes.map(q => `<div style="font-style:italic;font-size:0.85rem;padding:0.2rem 0">“${escapeHtml(q)}”</div>`).join('')}</div>` : ''}
   <div class="card" style="margin-top:1rem"><div class="card-title">🔐 Recent sign-ins</div>
     <div class="table-wrap"><table><tr><th>When</th><th>Method</th></tr>
@@ -3420,6 +3425,202 @@
         Object.values(PORTALS).forEach(cfg => {
             const first = cfg.nav[0];
             if (first && !first.items.some(i => i.id === 'my_space')) first.items.splice(1, 0, { id: 'my_space', icon: '🌟', label: 'My Space' });
+        });
+
+        // ============================================================
+        // WHATSAPP CENTER + ADMISSIONS LEADS (admin) and personal WhatsApp / referral cards
+        // ============================================================
+        window._wa = window._wa || { loaded: false, status: null, messages: [], low: 0, error: '', result: null, busy: false };
+        window._leads = window._leads || { loaded: false, list: [], stats: null, stage: '', q: '', error: '' };
+
+        async function loadWaCenter() {
+            const w = window._wa; w.error = '';
+            try {
+                const [s, m] = await Promise.all([backendFetch('/api/whatsapp/status'), backendFetch('/api/whatsapp/messages?limit=30')]);
+                w.status = s.status; w.low = s.lowAttendance || 0; w.messages = m.messages || [];
+            } catch (e) {
+                w.error = /Login required|Requires role|401|403/i.test(e.message) ? 'Sign in to the Admin portal with an approved admin account to use WhatsApp tools.' : e.message;
+            }
+            w.loaded = true;
+            if (currentPage === 'adm_whatsapp') renderPage();
+        }
+
+        function waResultHtml(r) {
+            if (!r) return '';
+            const links = (r.links_list || []).slice(0, 50);
+            return `<div class="alert alert-success" style="font-size:0.78rem;margin-top:0.8rem">
+  ✅ ${r.recipients !== undefined ? r.recipients + ' recipients · ' : ''}${r.sent || 0} sent · ${r.links || 0} link${(r.links || 0) === 1 ? '' : 's'} ready · ${r.skipped || 0} skipped · ${r.failed || 0} failed
+  ${links.length ? `<div style="margin-top:0.5rem;display:flex;gap:0.3rem;flex-wrap:wrap">${links.map((l, i) => `<a class="btn btn-sm" href="${escapeHtml(l)}" target="_blank" rel="noopener">Send #${i + 1} ↗</a>`).join('')}</div><div style="color:var(--text2);margin-top:0.3rem">Free link mode: tap each button to send from your own WhatsApp.</div>` : ''}</div>`;
+        }
+
+        function renderAdmWhatsApp(el) {
+            const w = window._wa;
+            if (!w.loaded) loadWaCenter();
+            const s = w.status;
+            const cloud = s && s.mode === 'cloud';
+            el.innerHTML = `
+  <div class="page-title">💬 WhatsApp Center</div>
+  <div class="page-sub">Alerts, broadcasts and a parent bot — only to people who opted in</div>
+  ${w.error ? `<div class="alert alert-warn" style="font-size:0.78rem;margin-bottom:1rem">⚠️ ${escapeHtml(w.error)}</div>` : ''}
+  <div class="grid3" style="margin-bottom:1rem">
+    <div class="stat-card"><div class="stat-label">Mode</div><div class="stat-value" style="font-size:0.95rem;color:${cloud ? 'var(--green)' : 'var(--gold)'}">${s ? (cloud ? '🟢 Cloud API' : '🔗 Link mode (free)') : '—'}</div></div>
+    <div class="stat-card"><div class="stat-label">Opted-in contacts</div><div class="stat-value" style="color:var(--cyan)">${s ? s.optedIn : '—'}<span style="font-size:0.7rem"> / ${s ? s.contacts : '—'}</span></div></div>
+    <div class="stat-card"><div class="stat-label">Messages sent / received</div><div class="stat-value" style="font-size:1rem">${s ? s.sent + ' / ' + s.received : '—'}</div></div>
+  </div>
+  ${s && !cloud ? `<div class="card" style="margin-bottom:1rem"><div class="card-title">🚀 Go live with automatic sending (free test number)</div>
+    <div style="font-size:0.8rem;color:var(--text2);line-height:1.6">Right now messages are prepared as WhatsApp links you tap to send — no setup needed. To send automatically, create a Meta WhatsApp Cloud API app and add these in Render → Environment:<br>
+    <code>WHATSAPP_TOKEN</code>, <code>WHATSAPP_PHONE_NUMBER_ID</code>, <code>WHATSAPP_VERIFY_TOKEN</code> (any secret you choose), <code>WHATSAPP_APP_SECRET</code>.<br>
+    Webhook URL: <code>${escapeHtml(location.origin)}/api/whatsapp/webhook</code> (subscribe to “messages”). Optional: <code>WHATSAPP_TEMPLATE_NAME</code> for messages outside the 24-hour window.</div></div>` : ''}
+  ${s && cloud && !s.webhookReady ? `<div class="alert alert-warn" style="font-size:0.78rem;margin-bottom:1rem">Set <code>WHATSAPP_VERIFY_TOKEN</code> and <code>WHATSAPP_APP_SECRET</code> to turn on the parent bot (replies to ATTENDANCE / FEES / MARKS).</div>` : ''}
+  <div class="grid2">
+    <div class="card"><div class="card-title">📅 Attendance alerts</div>
+      <div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.5rem">${w.low} student${w.low === 1 ? ' is' : 's are'} below 75% right now. Parents (opted-in) get a message.</div>
+      <div style="display:flex;gap:0.4rem"><input class="form-input" id="waThreshold" type="number" min="1" max="100" value="75" style="max-width:90px" /><button class="btn btn-primary btn-sm" ${w.busy ? 'disabled' : ''} onclick="waRun('/api/whatsapp/alerts/attendance', { threshold: Number(document.getElementById('waThreshold').value) })">Send alerts</button></div>
+    </div>
+    <div class="card"><div class="card-title">💰 Fee reminders</div>
+      <div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.5rem">Reminds parents and students with pending or overdue fees.</div>
+      <button class="btn btn-primary btn-sm" ${w.busy ? 'disabled' : ''} onclick="waRun('/api/whatsapp/alerts/fees', {})">Send reminders</button>
+    </div>
+  </div>
+  <div class="card" style="margin-top:1rem"><div class="card-title">📢 Broadcast</div>
+    <div style="display:flex;gap:0.4rem;margin-bottom:0.4rem"><select class="form-input" id="waAudience" style="max-width:180px"><option value="parents">All parents</option><option value="students">All students</option><option value="faculty">All faculty</option><option value="everyone">Everyone</option></select></div>
+    <textarea class="form-input" id="waText" rows="3" maxlength="1000" placeholder="e.g. Holiday tomorrow due to heavy rain. Classes resume on Monday."></textarea>
+    <button class="btn btn-primary btn-sm" style="margin-top:0.4rem" ${w.busy ? 'disabled' : ''} onclick="waBroadcast()">Send broadcast</button>
+    ${waResultHtml(w.result)}
+  </div>
+  <div class="card" style="margin-top:1rem"><div class="card-title">🧾 Recent messages</div>
+    <div class="table-wrap"><table><tr><th>Time</th><th></th><th>Type</th><th>Message</th><th>Status</th></tr>
+    ${w.messages.length ? w.messages.map(m => `<tr><td style="white-space:nowrap">${escapeHtml(String(m.at))}</td><td>${m.direction === 'in' ? '⬅️' : '➡️'}</td><td>${escapeHtml(m.kind)}</td><td style="font-size:0.75rem;max-width:380px">${escapeHtml(String(m.body || '').slice(0, 140))}</td><td>${escapeHtml(m.status)}${m.error ? ' ⚠️' : ''}</td></tr>`).join('') : '<tr><td colspan="5" style="color:var(--text2);text-align:center">No messages yet.</td></tr>'}
+    </table></div>
+  </div>`;
+        }
+
+        async function waRun(url, body) {
+            const w = window._wa; w.busy = true; renderPage();
+            try { const r = await backendFetch(url, { method: 'POST', body: JSON.stringify(body) }); w.result = r.result; } catch (e) { alert(e.message); }
+            w.busy = false; await loadWaCenter();
+        }
+        function waBroadcast() {
+            const text = document.getElementById('waText')?.value?.trim();
+            const audience = document.getElementById('waAudience')?.value;
+            if (!text || text.length < 2) { alert('Write a message first.'); return; }
+            if (!confirm('Send this to ' + audience + ' who opted in?')) return;
+            waRun('/api/whatsapp/broadcast', { audience, text });
+        }
+
+        async function loadLeads() {
+            const L = window._leads; L.error = '';
+            try {
+                const qs = new URLSearchParams(); if (L.stage) qs.set('stage', L.stage); if (L.q) qs.set('q', L.q);
+                const [l, s] = await Promise.all([backendFetch('/api/leads?' + qs.toString()), backendFetch('/api/leads/stats')]);
+                L.list = l.leads || []; L.stats = s.stats; L.stages = l.stages || [];
+            } catch (e) {
+                L.error = /Login required|Requires role|401|403/i.test(e.message) ? 'Sign in to the Admin portal with an approved admin account to manage admission leads.' : e.message;
+            }
+            L.loaded = true;
+            if (currentPage === 'adm_leads') renderPage();
+        }
+
+        function renderAdmLeads(el) {
+            const L = window._leads;
+            if (!L.loaded) loadLeads();
+            const st = L.stats;
+            const stages = L.stages || ['new', 'contacted', 'visit', 'applied', 'admitted', 'lost'];
+            const label = { new: '🆕 New', contacted: '📞 Contacted', visit: '🏫 Campus visit', applied: '📝 Applied', admitted: '🎓 Admitted', lost: '✖ Lost' };
+            const link = location.origin + '/enquiry.html';
+            el.innerHTML = `
+  <div class="page-title">🎯 Admissions & Leads</div>
+  <div class="page-sub">Every enquiry from your website, WhatsApp and student referrals — tracked from first contact to admission</div>
+  ${L.error ? `<div class="alert alert-warn" style="font-size:0.78rem;margin-bottom:1rem">⚠️ ${escapeHtml(L.error)}</div>` : ''}
+  <div class="card" style="margin-bottom:1rem"><div class="card-title">🔗 Public enquiry form</div>
+    <div style="display:flex;gap:0.4rem;flex-wrap:wrap;align-items:center"><code style="font-size:0.8rem">${escapeHtml(link)}</code>
+      <button class="btn btn-sm" onclick="navigator.clipboard && navigator.clipboard.writeText('${escapeHtml(link)}')">Copy</button>
+      <a class="btn btn-sm" href="https://wa.me/?text=${encodeURIComponent('Admissions open! Enquire here: ' + link)}" target="_blank" rel="noopener">Share on WhatsApp</a></div>
+    <div style="font-size:0.72rem;color:var(--text2);margin-top:0.3rem">Put this link on posters, your website, Instagram bio and WhatsApp status. Students also get their own referral link in My Space.</div></div>
+  <div class="grid3" style="margin-bottom:1rem">
+    <div class="stat-card"><div class="stat-label">Total leads</div><div class="stat-value" style="color:var(--cyan)">${st ? st.total : '—'}</div></div>
+    <div class="stat-card"><div class="stat-label">Last 7 days</div><div class="stat-value" style="color:var(--green)">${st ? st.last7Days : '—'}</div></div>
+    <div class="stat-card"><div class="stat-label">Follow-ups due · Conversion</div><div class="stat-value" style="font-size:1rem;color:var(--gold)">${st ? st.followupsDue + ' · ' + st.conversionPct + '%' : '—'}</div></div>
+  </div>
+  <div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.8rem">
+    <button class="btn btn-sm ${L.stage === '' ? 'btn-primary' : ''}" onclick="setLeadStage('')">All</button>
+    ${stages.map(s => `<button class="btn btn-sm ${L.stage === s ? 'btn-primary' : ''}" onclick="setLeadStage('${s}')">${label[s] || s} ${st ? '(' + (st.byStage[s] || 0) + ')' : ''}</button>`).join('')}
+    <input class="form-input" placeholder="Search name, phone, course…" value="${escapeHtml(L.q)}" style="max-width:240px" onchange="window._leads.q=this.value;loadLeads()" />
+  </div>
+  <div class="card"><div class="table-wrap"><table>
+    <tr><th>Name</th><th>Phone</th><th>Course</th><th>Source</th><th>Stage</th><th>Follow-up</th><th></th></tr>
+    ${L.list.length ? L.list.map(l => `<tr>
+      <td><strong>${escapeHtml(l.name)}</strong><div style="font-size:0.7rem;color:var(--text2)">${escapeHtml(l.city || '')} ${l.message ? '· ' + escapeHtml(l.message.slice(0, 60)) : ''}</div></td>
+      <td style="white-space:nowrap">${escapeHtml(l.phone)}</td><td>${escapeHtml(l.course || '—')}</td><td>${escapeHtml(l.source)}</td>
+      <td><select class="form-input" onchange="updateLead('${l.id}',{stage:this.value})">${stages.map(s => `<option value="${s}" ${l.stage === s ? 'selected' : ''}>${label[s] || s}</option>`).join('')}</select></td>
+      <td><input class="form-input" type="date" value="${escapeHtml(l.nextFollowup || '')}" onchange="updateLead('${l.id}',{nextFollowup:this.value})" /></td>
+      <td style="white-space:nowrap"><button class="btn btn-sm" onclick="messageLead('${l.id}','${escapeHtml(l.name.split(' ')[0]).replace(/'/g, '')}')">💬</button> <button class="btn btn-sm" onclick="noteLead('${l.id}')">📝</button></td>
+    </tr>`).join('') : '<tr><td colspan="7" style="text-align:center;color:var(--text2)">No leads yet — share the enquiry link to start.</td></tr>'}
+  </table></div></div>
+  ${st && st.topReferrers.length ? `<div class="card" style="margin-top:1rem"><div class="card-title">🏆 Top referrers</div>${st.topReferrers.map(r => `<div style="font-size:0.85rem;padding:0.15rem 0">${escapeHtml(r.name)} — ${r.leads} lead${r.leads === 1 ? '' : 's'}, ${r.admitted || 0} admitted</div>`).join('')}</div>` : ''}`;
+        }
+
+        function setLeadStage(s) { window._leads.stage = s; loadLeads(); }
+        async function updateLead(id, patch) {
+            try { await backendFetch('/api/leads/' + id, { method: 'PATCH', body: JSON.stringify(patch) }); await loadLeads(); } catch (e) { alert(e.message); }
+        }
+        function noteLead(id) { const note = prompt('Add a note for this lead:'); if (note) updateLead(id, { note }); }
+        async function messageLead(id, first) {
+            const text = prompt('WhatsApp message to ' + first + ':', `Hi ${first}, this is the admissions team. Would you like to visit our campus this week?`);
+            if (!text) return;
+            try {
+                const r = await backendFetch('/api/leads/' + id + '/whatsapp', { method: 'POST', body: JSON.stringify({ text }) });
+                if (r.status === 'link' && r.link) window.open(r.link, '_blank', 'noopener');
+                else alert(r.ok ? 'Sent on WhatsApp ✅' : (r.error || 'Could not send'));
+                loadLeads();
+            } catch (e) { alert(e.message); }
+        }
+
+        async function loadMySpaceExtras() {
+            const ms = window._mySpace;
+            if (ms.local) return;
+            const [w, r] = await Promise.allSettled([backendFetch('/api/whatsapp/me'), backendFetch('/api/me/referral')]);
+            ms.wa = w.status === 'fulfilled' ? w.value : null;
+            ms.ref = r.status === 'fulfilled' ? r.value : null;
+            if (currentPage === 'my_space') renderPage();
+        }
+
+        function whatsappCardHtml(ms) {
+            const c = ms.wa && ms.wa.contact;
+            return `<div class="card"><div class="card-title">💬 WhatsApp alerts</div>
+      <div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.5rem">Get attendance, fee and announcement updates on WhatsApp. Reply <b>ATTENDANCE</b>, <b>FEES</b> or <b>MARKS</b> to the college number any time. Reply STOP to turn off.</div>
+      <input class="form-input" id="myWaPhone" placeholder="Mobile number (e.g. 98765 43210)" value="${escapeHtml(c ? c.phone : '')}" />
+      <label style="display:flex;gap:0.4rem;align-items:center;font-size:0.8rem;margin:0.5rem 0"><input type="checkbox" id="myWaOpt" ${c && c.optedIn ? 'checked' : ''} /> Yes, send me updates on WhatsApp</label>
+      <button class="btn btn-primary btn-sm" ${ms.local ? 'disabled' : ''} onclick="saveMyWhatsApp()">Save</button> <span id="myWaMsg" style="font-size:0.75rem;color:var(--text2)"></span></div>`;
+        }
+
+        function referralCardHtml(ms) {
+            const r = ms.ref;
+            return `<div class="card"><div class="card-title">🤝 Refer a friend</div>
+      <div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.5rem">Know someone who should join? Share your link — admissions will know you referred them.</div>
+      ${r ? `<div style="font-size:0.85rem;margin-bottom:0.5rem">Your code: <b>${escapeHtml(r.code)}</b></div>
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap"><a class="btn btn-primary btn-sm" href="${escapeHtml(r.whatsappShare)}" target="_blank" rel="noopener">Share on WhatsApp</a>
+      <button class="btn btn-sm" onclick="navigator.clipboard && navigator.clipboard.writeText('${escapeHtml(r.link)}'); this.textContent='Copied ✓'">Copy link</button></div>` : '<div style="font-size:0.8rem;color:var(--text2)">Sign in with a registered account to get your referral link.</div>'}</div>`;
+        }
+
+        async function saveMyWhatsApp() {
+            const phone = document.getElementById('myWaPhone')?.value?.trim();
+            const optIn = !!document.getElementById('myWaOpt')?.checked;
+            const msg = document.getElementById('myWaMsg');
+            try {
+                const r = await backendFetch('/api/whatsapp/me', { method: 'PUT', body: JSON.stringify({ phone, optIn }) });
+                window._mySpace.wa = { contact: r.contact };
+                if (msg) msg.textContent = optIn ? 'Saved — alerts are on ✅' : 'Saved — alerts are off';
+            } catch (e) { if (msg) msg.textContent = e.message; }
+        }
+
+        Object.values(PORTALS).forEach(cfg => {
+            if (cfg === PORTALS.admin) {
+                const plus = cfg.nav.find(sec => sec.s === 'PLUS');
+                if (plus && !plus.items.some(i => i.id === 'adm_whatsapp')) {
+                    plus.items.push({ id: 'adm_whatsapp', icon: '💬', label: 'WhatsApp Center' }, { id: 'adm_leads', icon: '🎯', label: 'Admissions & Leads' });
+                }
+            }
         });
 
         function renderPortalImpactPanel(portal) {
