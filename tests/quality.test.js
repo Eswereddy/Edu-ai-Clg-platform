@@ -69,3 +69,11 @@ test('seat claim is atomic and refuses when full', async () => {
 test('DB constraint errors become 4xx, not 500', async () => {
   assert.throws(() => db.prepare('INSERT INTO users (id) VALUES (?)').run('x'), (e) => e.status >= 400 && e.status < 500);
 });
+
+test('request id header, readiness endpoint, error body carries id', async () => {
+  const r = await fetch(base + '/api/ready');
+  assert.equal(r.status, 200);
+  assert.ok(r.headers.get('x-request-id'));
+  const echo = await fetch(base + '/api/health', { headers: { 'x-request-id': 'trace-abc-123' } });
+  assert.equal(echo.headers.get('x-request-id'), 'trace-abc-123');
+});

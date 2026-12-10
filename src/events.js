@@ -1,6 +1,7 @@
 // School events / calendar with RSVP tracking. Additive module.
 
 const { db } = require('./db');
+const v = require('./validate');
 const crypto = require('crypto');
 
 db.exec(`
@@ -40,6 +41,8 @@ function createEvent({ title, description, eventDate, startTime, endTime, locati
     err.status = 400;
     throw err;
   }
+  v.isoDate(eventDate, 'eventDate');
+  v.text(title, 'title', { max: 200 });
   const id = uid();
   db.prepare(
     `INSERT INTO events (id, title, description, event_date, start_time, end_time, location, target_role, created_by)
@@ -89,10 +92,12 @@ function upcomingForRole(role, { fromDate, limit = 50 } = {}) {
     .all(from, role, cap);
 }
 
-function allInRange(startDate, endDate) {
-  return db
+function allInRange(startDate, endDate, role) {
+  const staff = !role || ['admin', 'ai-admin', 'faculty'].includes(role);
+  const rows = db
     .prepare('SELECT * FROM events WHERE event_date BETWEEN ? AND ? ORDER BY event_date ASC')
     .all(startDate, endDate);
+  return staff ? rows : rows.filter((e) => !e.target_role || e.target_role === 'all' || e.target_role === role);
 }
 
 function rsvp(eventId, userId, status) {
