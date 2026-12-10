@@ -581,6 +581,7 @@ function start() {
   });
   const wss = ws.attach(httpServer);
   scheduler.start();
+  require('./whatsappAutomation').start();
   require('./backup').startBackups({ db: require('./db').db });
   // ws does not auto-close its WebSocketServer when the underlying HTTP
   // server closes (it only stops accepting new upgrades) — without this,

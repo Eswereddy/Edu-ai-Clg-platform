@@ -122,6 +122,54 @@ function ensureContactForPhone(phone, optIn) {
   return row;
 }
 
+// ----------------------------------------------------------------- number verification (OTP)
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_PER_HOUR = 3;
+const OTP_MAX_ATTEMPTS = 5;
+const otpHash = (userId, code) => hashIndex(`otp:${userId}:${code}`);
+
+/** Cloud mode: save the number (not opted in yet) and WhatsApp a 6-digit code to it. */
+async function requestOptIn({ userId, phone }) {
+  const normalized = normalizePhone(phone);
+  const hash = hashIndex(normalized);
+  const taken = db.prepare('SELECT * FROM wa_contacts WHERE phone_hash=?').get(hash);
+  if (taken && taken.user_id && taken.user_id !== userId) {
+    if (taken.verified_at) throw fail('This number is already linked to another account.', 409);
+    db.prepare('DELETE FROM wa_contacts WHERE id=?').run(taken.id); // an unproven claim never blocks the real owner
+  }
+  const mine = db.prepare('SELECT * FROM wa_contacts WHERE user_id=?').get(userId);
+  if (mine && mine.phone_hash === hash && mine.verified_at && mine.opted_in) return { verified: true, contact: getContactByUser(userId) };
+  const recent = db.prepare('SELECT COUNT(*) n FROM wa_otps WHERE user_id=? AND created_at>?').get(userId, Date.now() - 3600000).n;
+  if (recent >= OTP_PER_HOUR) throw fail('Too many codes requested. Try again in an hour.', 429);
+  if (mine) {
+    db.prepare('UPDATE wa_contacts SET phone_enc=?, phone_hash=?, opted_in=0, verified_at=? WHERE id=?')
+      .run(encrypt(normalized), hash, mine.phone_hash === hash ? mine.verified_at : null, mine.id);
+  } else {
+    db.prepare('INSERT INTO wa_contacts (id, user_id, phone_enc, phone_hash, opted_in) VALUES (?,?,?,?,0)').run(uid(), userId, encrypt(normalized), hash);
+  }
+  const code = String(crypto.randomInt(100000, 1000000));
+  db.prepare('INSERT INTO wa_otps (id, user_id, code_hash, expires_at, created_at) VALUES (?,?,?,?,?)')
+    .run(uid(), userId, otpHash(userId, code), Date.now() + OTP_TTL_MS, Date.now());
+  const row = db.prepare('SELECT * FROM wa_contacts WHERE user_id=?').get(userId);
+  const sent = await sendToContact({ row, text: `🔐 Your EduAI verification code is ${code}. It expires in 10 minutes. If you did not ask for this, ignore it.`, kind: 'otp' });
+  if (!sent.ok) throw fail('Could not send the verification code on WhatsApp. Check the number and try again.', 502);
+  audit.record(userId, 'otp-requested', 'whatsapp', userId);
+  return { verified: false, pending: true, contact: getContactByUser(userId) };
+}
+
+function confirmOptIn({ userId, code }) {
+  const otp = db.prepare('SELECT * FROM wa_otps WHERE user_id=? AND used=0 ORDER BY created_at DESC LIMIT 1').get(userId);
+  if (!otp || otp.expires_at < Date.now()) throw fail('That code has expired. Request a new one.', 400);
+  if (otp.attempts >= OTP_MAX_ATTEMPTS) throw fail('Too many wrong attempts. Request a new code.', 429);
+  db.prepare('UPDATE wa_otps SET attempts=attempts+1 WHERE id=?').run(otp.id);
+  const a = Buffer.from(otpHash(userId, String(code || '').trim())); const b = Buffer.from(otp.code_hash);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) throw fail('Incorrect code.', 400);
+  db.prepare('UPDATE wa_otps SET used=1 WHERE id=?').run(otp.id);
+  db.prepare("UPDATE wa_contacts SET verified_at=datetime('now'), opted_in=1, opted_in_at=datetime('now') WHERE user_id=?").run(userId);
+  audit.record(userId, 'opt-in', 'whatsapp', userId, { verified: true });
+  return getContactByUser(userId);
+}
+
 // ----------------------------------------------------------------- sending
 function logMessage({ contactId, phoneHash, direction, kind, body, status, providerId, error, createdBy }) {
   const id = uid();
@@ -155,6 +203,8 @@ async function sendToUser({ userId, text, kind = 'text', createdBy = null, force
   const row = db.prepare('SELECT * FROM wa_contacts WHERE user_id=?').get(userId);
   if (!row) return { ok: false, status: 'no-number' };
   if (!row.opted_in && !force) return { ok: false, status: 'not-opted-in' };
+  // In cloud mode, never message a number its owner has not proven they control.
+  if (getConfig().mode === 'cloud' && !row.verified_at && kind !== 'otp') return { ok: false, status: 'unverified' };
   return sendToContact({ row, text, kind, createdBy });
 }
 
@@ -204,24 +254,33 @@ function lowAttendance(threshold = 75) {
   return rows.map((r) => ({ ...r, ...attendanceSummary(r.student_id) })).filter((r) => r.pct !== null && r.pct < threshold);
 }
 
-async function sendAttendanceAlerts({ threshold = 75, createdBy }) {
+/** True if this user already got a message of this kind in the last `days` days. */
+function alreadySent(userId, kind, days) {
+  if (!days) return false;
+  return !!db.prepare(`SELECT 1 FROM wa_messages m JOIN wa_contacts c ON c.id=m.contact_id
+    WHERE c.user_id=? AND m.kind=? AND m.direction='out' AND m.status IN ('sent','delivered','read','link')
+    AND m.created_at > datetime('now', ?) LIMIT 1`).get(userId, kind, `-${Number(days)} days`);
+}
+
+async function sendAttendanceAlerts({ threshold = 75, createdBy, dedupeDays = 0 }) {
   const items = [];
   const low = lowAttendance(threshold);
   for (const s of low) {
     const msg = `📅 EduAI attendance alert\n${s.name}'s attendance is ${s.pct}% (below ${threshold}%). Please make sure classes are not missed.\nReply ATTENDANCE any time for the latest figure.`;
-    for (const parentId of guardiansOf(s.student_id)) items.push({ userId: parentId, text: msg, kind: 'attendance-alert', createdBy });
+    for (const parentId of guardiansOf(s.student_id)) if (!alreadySent(parentId, 'attendance-alert', dedupeDays)) items.push({ userId: parentId, text: msg, kind: 'attendance-alert', createdBy });
   }
   const results = await sendMany(items);
   return { students: low.length, attempted: items.length, ...tally(results) };
 }
 
-async function sendFeeReminders({ createdBy }) {
+async function sendFeeReminders({ createdBy, dedupeDays = 0 }) {
   const due = db.prepare("SELECT f.student_id, f.amount, f.due_date, u.name FROM fees f JOIN users u ON u.id=f.student_id WHERE f.status IN ('pending','overdue')").all();
   const items = [];
   for (const f of due) {
     const msg = `💰 EduAI fee reminder\n${f.name}: ₹${f.amount}${f.due_date ? ` due ${f.due_date}` : ''}. Pay at the college office or the parent portal. Reply FEES for your pending list.`;
-    for (const parentId of guardiansOf(f.student_id)) items.push({ userId: parentId, text: msg, kind: 'fee-reminder', createdBy });
-    items.push({ userId: f.student_id, text: msg, kind: 'fee-reminder', createdBy });
+    for (const rid of [...guardiansOf(f.student_id), f.student_id]) {
+      if (!alreadySent(rid, 'fee-reminder', dedupeDays)) items.push({ userId: rid, text: msg, kind: 'fee-reminder', createdBy });
+    }
   }
   const results = await sendMany(items);
   return { fees: due.length, attempted: items.length, ...tally(results) };
@@ -345,6 +404,6 @@ function stats() {
 
 module.exports = {
   getConfig, normalizePhone, ensureContactForPhone, sendToContact, setTransport, setContact, getContactByUser, sendToUser, sendMany, broadcast,
-  sendAttendanceAlerts, sendFeeReminders, lowAttendance, handleInboundText, handleWebhookPayload,
+  requestOptIn, confirmOptIn, sendAttendanceAlerts, sendFeeReminders, lowAttendance, handleInboundText, handleWebhookPayload,
   verifySignature, recentMessages, stats, waLink, guardiansOf,
 };
