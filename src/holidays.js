@@ -23,6 +23,11 @@ function uid() {
 
 function addHoliday({ name, date, endDate, description, createdBy }) {
   if (!name || !date) throw Object.assign(new Error('name and date are required'), { status: 400 });
+  const v = require('./validate');
+  v.isoDate(date, 'date');
+  v.isoDate(endDate, 'endDate', { required: false });
+  if (endDate && endDate < date) throw Object.assign(new Error('endDate cannot be before date'), { status: 400 });
+  v.text(name, 'name', { max: 200 });
   const id = uid();
   db.prepare(
     `INSERT INTO holidays (id, name, holiday_date, end_date, description, created_by) VALUES (?, ?, ?, ?, ?, ?)`

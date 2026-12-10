@@ -3159,10 +3159,28 @@
                 adm_whatsapp: renderAdmWhatsApp,
                 adm_leads: renderAdmLeads,
             };
-            if (map[currentPage]) map[currentPage](area);
-            else area.innerHTML = `<div class="page-title">${currentPage}</div>`;
+            // Error boundary: a failure on one page shows a retry card instead of a blank screen.
+            const showPageError = (err) => {
+                console.error('[page error]', currentPage, err);
+                const safe = String((err && err.message) || err || 'Unknown error').replace(/[<>&]/g, ' ');
+                area.innerHTML = `<div class="card" style="max-width:520px;margin:40px auto;text-align:center" role="alert">
+                    <div style="font-size:34px">⚠️</div>
+                    <div class="page-title" style="margin-top:8px">This page hit a problem</div>
+                    <p style="opacity:.75;margin:8px 0 16px">Your data is safe. Try again, or go back to the dashboard.</p>
+                    <p style="font-size:12px;opacity:.55">${safe}</p>
+                    <button class="btn btn-primary" onclick="renderPage()">Retry</button>
+                    <button class="btn" onclick="currentPage='dashboard';renderPage()">Dashboard</button></div>`;
+            };
+            try {
+                if (map[currentPage]) {
+                    const out = map[currentPage](area);
+                    if (out && typeof out.catch === 'function') out.catch(showPageError); // async renderers
+                } else area.innerHTML = `<div class="page-title">${currentPage}</div>`;
+            } catch (e) { showPageError(e); }
             setTimeout(initCharts, 50);
         }
+        // Last-resort net for errors thrown outside render (event handlers, timers, promises).
+        window.addEventListener('unhandledrejection', (ev) => { console.error('[unhandled promise]', ev.reason); });
 
         let chartInstances = [];
         function destroyCharts() { chartInstances.forEach(c => c.destroy()); chartInstances = []; }
@@ -3341,8 +3359,9 @@
         async function loadWaCenter() {
             const w = window._wa; w.error = '';
             try {
-                const [s, m] = await Promise.all([backendFetch('/api/whatsapp/status'), backendFetch('/api/whatsapp/messages?limit=30')]);
+                const [s, m, a] = await Promise.all([backendFetch('/api/whatsapp/status'), backendFetch('/api/whatsapp/messages?limit=30'), backendFetch('/api/whatsapp/automation')]);
                 w.status = s.status; w.low = s.lowAttendance || 0; w.messages = m.messages || [];
+                w.automations = a.automations || [];
             } catch (e) {
                 w.error = /Login required|Requires role|401|403/i.test(e.message) ? 'Sign in to the Admin portal with an approved admin account to use WhatsApp tools.' : e.message;
             }
@@ -3387,6 +3406,18 @@
       <button class="btn btn-primary btn-sm" ${w.busy ? 'disabled' : ''} onclick="waRun('/api/whatsapp/alerts/fees', {})">Send reminders</button>
     </div>
   </div>
+  <div class="card" style="margin-top:1rem"><div class="card-title">🤖 Automation</div>
+    <div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.6rem">${cloud ? 'Runs by itself in the background. Nobody is messaged twice inside the repeat window.' : 'Automatic sending needs the Cloud API (see “Go live” above). You can set these up now; they start when it is connected.'}</div>
+    ${(w.automations || []).map(a => {
+        const names = { attendance_alerts: '📅 Weekly attendance alerts to parents', fee_reminders: '💰 Fee reminders for pending dues', announcements: '📣 Send new announcements on WhatsApp too' };
+        return `<div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;padding:0.35rem 0;border-top:1px solid var(--border,#2a2f3a)">
+          <label style="display:flex;gap:0.4rem;align-items:center;font-size:0.85rem;flex:1;min-width:230px"><input type="checkbox" ${a.enabled ? 'checked' : ''} onchange="waAutoSet('${a.key}',{enabled:this.checked})" /> ${names[a.key] || escapeHtml(a.key)}</label>
+          ${a.config.threshold !== undefined ? `<span style="font-size:0.75rem">below <input class="form-input" type="number" min="1" max="100" value="${a.config.threshold}" style="width:64px;display:inline-block" onchange="waAutoSet('${a.key}',{config:{threshold:Number(this.value)}})" />%</span>` : ''}
+          ${a.config.everyDays !== undefined ? `<span style="font-size:0.75rem">every <input class="form-input" type="number" min="1" max="90" value="${a.config.everyDays}" style="width:60px;display:inline-block" onchange="waAutoSet('${a.key}',{config:{everyDays:Number(this.value)}})" /> days</span>` : ''}
+          <span style="font-size:0.7rem;color:var(--text2)">${a.lastRunAt ? 'last run ' + escapeHtml(a.lastRunAt) : 'not run yet'}</span></div>`;
+    }).join('')}
+    <button class="btn btn-sm" style="margin-top:0.5rem" ${w.busy ? 'disabled' : ''} onclick="waRun('/api/whatsapp/automation/run-now', {})">Run due automations now</button>
+  </div>
   <div class="card" style="margin-top:1rem"><div class="card-title">📢 Broadcast</div>
     <div style="display:flex;gap:0.4rem;margin-bottom:0.4rem"><select class="form-input" id="waAudience" style="max-width:180px"><option value="parents">All parents</option><option value="students">All students</option><option value="faculty">All faculty</option><option value="everyone">Everyone</option></select></div>
     <textarea class="form-input" id="waText" rows="3" maxlength="1000" placeholder="e.g. Holiday tomorrow due to heavy rain. Classes resume on Monday."></textarea>
@@ -3400,6 +3431,9 @@
   </div>`;
         }
 
+        async function waAutoSet(key, patch) {
+            try { await backendFetch('/api/whatsapp/automation/' + key, { method: 'PUT', body: JSON.stringify(patch) }); await loadWaCenter(); } catch (e) { alert(e.message); await loadWaCenter(); }
+        }
         async function waRun(url, body) {
             const w = window._wa; w.busy = true; renderPage();
             try { const r = await backendFetch(url, { method: 'POST', body: JSON.stringify(body) }); w.result = r.result; } catch (e) { alert(e.message); }
@@ -3496,7 +3530,9 @@
       <div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.5rem">Get attendance, fee and announcement updates on WhatsApp. Reply <b>ATTENDANCE</b>, <b>FEES</b> or <b>MARKS</b> to the college number any time. Reply STOP to turn off.</div>
       <input class="form-input" id="myWaPhone" placeholder="Mobile number (e.g. 98765 43210)" value="${escapeHtml(c ? c.phone : '')}" />
       <label style="display:flex;gap:0.4rem;align-items:center;font-size:0.8rem;margin:0.5rem 0"><input type="checkbox" id="myWaOpt" ${c && c.optedIn ? 'checked' : ''} /> Yes, send me updates on WhatsApp</label>
-      <button class="btn btn-primary btn-sm" ${ms.local ? 'disabled' : ''} onclick="saveMyWhatsApp()">Save</button> <span id="myWaMsg" style="font-size:0.75rem;color:var(--text2)"></span></div>`;
+      <button class="btn btn-primary btn-sm" ${ms.local ? 'disabled' : ''} onclick="saveMyWhatsApp()">Save</button> <span id="myWaMsg" style="font-size:0.75rem;color:var(--text2)"></span>
+      <div id="myWaVerify" style="display:none;margin-top:0.6rem"><div style="font-size:0.78rem;color:var(--text2);margin-bottom:0.3rem">We sent a 6-digit code to your WhatsApp. Enter it to confirm this number is yours.</div>
+      <div style="display:flex;gap:0.4rem"><input class="form-input" id="myWaCode" inputmode="numeric" maxlength="6" placeholder="123456" style="max-width:130px" /><button class="btn btn-primary btn-sm" onclick="verifyMyWhatsApp()">Verify</button></div></div></div>`;
         }
 
         function referralCardHtml(ms) {
@@ -3515,7 +3551,22 @@
             try {
                 const r = await backendFetch('/api/whatsapp/me', { method: 'PUT', body: JSON.stringify({ phone, optIn }) });
                 window._mySpace.wa = { contact: r.contact };
+                if (r.needsVerification) {
+                    if (msg) msg.textContent = 'Code sent on WhatsApp 📲';
+                    const box = document.getElementById('myWaVerify'); if (box) box.style.display = 'block';
+                    return;
+                }
                 if (msg) msg.textContent = optIn ? 'Saved — alerts are on ✅' : 'Saved — alerts are off';
+            } catch (e) { if (msg) msg.textContent = e.message; }
+        }
+        async function verifyMyWhatsApp() {
+            const code = document.getElementById('myWaCode')?.value?.trim();
+            const msg = document.getElementById('myWaMsg');
+            try {
+                const r = await backendFetch('/api/whatsapp/me/verify', { method: 'POST', body: JSON.stringify({ code }) });
+                window._mySpace.wa = { contact: r.contact };
+                if (msg) msg.textContent = 'Verified — alerts are on ✅';
+                const box = document.getElementById('myWaVerify'); if (box) box.style.display = 'none';
             } catch (e) { if (msg) msg.textContent = e.message; }
         }
 

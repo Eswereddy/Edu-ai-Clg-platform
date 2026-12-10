@@ -75,6 +75,14 @@ function payFee({ feeId, paidBy, method, upiId, cardNumber, cardExpiry, cardCvv 
       throw Object.assign(new Error('Card number, expiry and CVV are required'), { status: 400 });
     }
     const digits = String(cardNumber).replace(/\D/g, '');
+    if (digits.length < 12 || digits.length > 19) throw Object.assign(new Error('Card number must be 12-19 digits'), { status: 400 });
+    if (!/^\d{3,4}$/.test(String(cardCvv))) throw Object.assign(new Error('CVV must be 3 or 4 digits'), { status: 400 });
+    const m = /^(\d{1,2})\s*\/\s*(\d{2}|\d{4})$/.exec(String(cardExpiry).trim());
+    const mm = m ? Number(m[1]) : 0;
+    const yy = m ? (m[2].length === 2 ? 2000 + Number(m[2]) : Number(m[2])) : 0;
+    if (!m || mm < 1 || mm > 12 || new Date(yy, mm, 1) <= new Date()) {
+      throw Object.assign(new Error('Card expiry must be a future MM/YY date'), { status: 400 });
+    }
     if (TEST_DECLINE_CARDS[digits]) {
       success = false;
       failureReason = TEST_DECLINE_CARDS[digits];

@@ -85,7 +85,7 @@ function addQuestion(quizId, { question, options, correctIndex, marks }) {
   db.prepare(
     `INSERT INTO quiz_questions (id, quiz_id, question, options_json, correct_index, marks, ordinal)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, quizId, question, JSON.stringify(options), ci, Number(marks) || 1, ordinal);
+  ).run(id, quizId, question, JSON.stringify(options), ci, require('./validate').num(marks, 'marks', { min: 0.5, max: 100, fallback: 1 }), ordinal);
   return getQuestion(id);
 }
 

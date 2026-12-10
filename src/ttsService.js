@@ -39,7 +39,7 @@ class UpstreamTTSError extends Error {
 async function synthesizeSpeech({ text, languageCode = 'en-IN', voiceName, speakingRate = 1.0 }) {
   const apiKey = process.env.GOOGLE_TTS_API_KEY;
   if (!apiKey) {
-    throw new UpstreamTTSError('GOOGLE_TTS_API_KEY is not configured on the server', 500);
+    throw new UpstreamTTSError('Text-to-speech is not configured on this server', 503);
   }
   const cleanText = String(text || '').trim();
   if (!cleanText) {

@@ -346,3 +346,7 @@ Admins can check it at `GET /api/admin/backup/status` and force a snapshot with 
 - **Parent bot** — a registered number can text `ATTENDANCE`, `FEES` or `MARKS` and gets its own linked child's data; unknown numbers get no reply. Webhook requests must carry a valid `X-Hub-Signature-256`.
 - **Admissions & Leads** (Admin → PLUS) + public page `/enquiry.html`: enquiries become tracked leads (new → contacted → visit → applied → admitted), with follow-up dates, notes, funnel stats and one-tap WhatsApp. Duplicate phones merge into one lead; a hidden honeypot field and rate limit (`ENQUIRY_MAX_PER_HOUR`) stop spam.
 - **Referrals** — every signed-in user has a referral link in My Space; leads that arrive through it are credited to the student (top referrers shown in Leads). Set `PUBLIC_BASE_URL` so links are absolute, and optional `WHATSAPP_COLLEGE_NUMBER` for a "chat with admissions" link after submitting.
+
+### WhatsApp verification and automation
+- **Number verification:** in Cloud API mode, turning alerts on sends a 6-digit code to the number over WhatsApp. Alerts only start after the person enters it (`POST /api/whatsapp/me/verify`). Codes expire in 10 minutes, allow 5 attempts, and are limited to 3 per hour. Unverified numbers are never messaged.
+- **Automation (admin → WhatsApp Center):** weekly attendance alerts, fee reminders, and auto-broadcast of new announcements. Recipients are de-duplicated inside the repeat window. These run only in Cloud API mode; in link mode nothing is sent automatically.

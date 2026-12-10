@@ -68,6 +68,7 @@ function review(id, { status, reviewedBy, reviewNote }) {
   const row = getById(id);
   if (!row) throw Object.assign(new Error('Leave request not found'), { status: 404 });
   if (row.status !== 'pending') throw Object.assign(new Error('This request has already been reviewed'), { status: 409 });
+  if (row.user_id === reviewedBy) throw Object.assign(new Error('You cannot review your own leave request'), { status: 403 });
   if (!['approved', 'rejected'].includes(status)) throw Object.assign(new Error('status must be approved or rejected'), { status: 400 });
   db.prepare(
     `UPDATE leave_requests SET status = ?, reviewed_by = ?, review_note = ?, reviewed_at = datetime('now') WHERE id = ?`

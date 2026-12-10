@@ -16,7 +16,7 @@ router.post('/visitors', requireAuth, (req, res) => {
   try {
     const visitor = security.createVisitorPass({
       ...req.body,
-      hostUserId: req.body?.hostUserId || req.user.id,
+      hostUserId: ['admin', 'ai-admin'].includes(req.user.role) ? (req.body?.hostUserId || req.user.id) : req.user.id,
       createdBy: req.user.id,
     });
     audit.record(req.user.id, 'create', 'visitor', visitor.id, { name: visitor.name });

@@ -298,9 +298,10 @@ function recordResult({ examId, studentId, marks, gradedBy }) {
   if (!exam) throw fail('Exam not found', 404);
   if (!studentId || marks == null) throw fail('studentId and marks are required');
   const m = Number(marks);
-  if (Number.isNaN(m) || m < 0 || m > exam.max_marks) {
+  if (!Number.isFinite(m) || m < 0 || m > exam.max_marks) {
     throw fail(`marks must be a number between 0 and ${exam.max_marks}`);
   }
+  if (!db.prepare("SELECT 1 FROM users WHERE id=? AND role='student'").get(String(studentId))) throw fail('Student not found', 404);
   const existing = db.prepare('SELECT id FROM exam_results WHERE exam_id = ? AND student_id = ?').get(examId, studentId);
   if (existing) {
     db.prepare('UPDATE exam_results SET marks = ?, graded_by = ?, graded_at = datetime(\'now\') WHERE id = ?')
@@ -372,6 +373,7 @@ function reviewRevaluation({ id, status, revisedMarks, remarks, reviewedBy }) {
   const row = db.prepare('SELECT * FROM exam_revaluation_requests WHERE id = ?').get(id);
   if (!row) throw fail('Revaluation request not found', 404);
   if (!VALID_REVAL_STATUS.has(status)) throw fail('Invalid status');
+  if (['completed', 'rejected'].includes(row.status)) throw fail('This revaluation is already ' + row.status, 409);
 
   if (status === 'completed') {
     if (revisedMarks == null) throw fail('revisedMarks is required to complete a revaluation');

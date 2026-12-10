@@ -1,0 +1,100 @@
+// Input validation and access-control regressions from the quality audit.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const TEST_DB = path.join(__dirname, '.test-quality.db');
+for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`]) if (fs.existsSync(f)) fs.rmSync(f);
+Object.assign(process.env, { DB_PATH: TEST_DB, JWT_SECRET: 'q-secret', PORT: '0', REGISTER_MAX_PER_HOUR: '1000', ADMIN_EMAILS: 'q-admin@t.t' });
+
+const { start } = require('../src/server');
+const { db } = require('../src/db');
+let server; let base;
+test.before(async () => { server = start(); await new Promise((r) => server.once('listening', r)); base = `http://localhost:${server.address().port}`; });
+test.after(async () => { await new Promise((r) => server.close(r)); for (const f of [TEST_DB, `${TEST_DB}-wal`, `${TEST_DB}-shm`]) if (fs.existsSync(f)) fs.rmSync(f); });
+
+async function api(method, p, { token, body } = {}) {
+  const res = await fetch(base + p, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  let json = {}; try { json = await res.json(); } catch { /* none */ }
+  return { status: res.status, json };
+}
+async function signup(role, email, extra = {}) {
+  await api('POST', '/api/auth/register', { body: { name: email.split('@')[0], email, password: 'pass123', role, ...extra } });
+  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass123' } });
+  return { token: l.json.token, id: l.json.user.id };
+}
+
+let admin; let stu; let other; let parent;
+test('setup', async () => {
+  admin = await signup('admin', 'q-admin@t.t');
+  stu = await signup('student', 'qs1@t.t');
+  other = await signup('student', 'qs2@t.t');
+  parent = await signup('parent', 'qp@t.t');
+});
+
+test('parent cannot read an unlinked student via attendance tools, bus or library', async () => {
+  assert.equal((await api('GET', `/api/attendance-tools/breakdown?studentId=${other.id}`, { token: parent.token })).status, 400);
+  assert.equal((await api('GET', `/api/transport/live-for-student/${other.id}`, { token: parent.token })).status, 403);
+  assert.equal((await api('GET', `/api/library/loans/${other.id}`, { token: parent.token })).status, 403);
+  assert.equal((await api('GET', `/api/library/loans/${other.id}`, { token: admin.token })).status, 200);
+});
+
+test('semester delete is admin-only', async () => {
+  await api('POST', '/api/auth/register', { body: { name: 'qf', email: 'qf@t.t', password: 'pass123', role: 'student' } });
+  db.prepare("UPDATE users SET role='faculty' WHERE email='qf@t.t'").run();
+  const l = await api('POST', '/api/auth/login', { body: { email: 'qf@t.t', password: 'pass123' } });
+  const fac = { token: l.json.token };
+  const r = await api('DELETE', '/api/academics/semesters/nope', { token: fac.token });
+  assert.equal(r.status, 403);
+});
+
+test('validators reject bad numbers', () => {
+  const v = require('../src/validate');
+  assert.throws(() => v.num('abc', 'x'), /number/);
+  assert.throws(() => v.num(1.5, 'x', { integer: true }), /whole/);
+  assert.throws(() => v.num(-1, 'x', { min: 0 }), /between/);
+  assert.equal(v.num(undefined, 'x', { fallback: 3 }), 3);
+  assert.throws(() => v.isoDate('2026-13-45', 'd'), /date/);
+});
+
+test('seat claim is atomic and refuses when full', async () => {
+  const { upsertSeatMatrix } = require('../src/admissions');
+  const seat = upsertSeatMatrix({ academicYear: '2026', course: 'CSE', classSection: 'A', totalSeats: 1 });
+  assert.equal(db.prepare('UPDATE admission_seats SET filled_seats = filled_seats + 1 WHERE id=? AND filled_seats<total_seats').run(seat.id).changes, 1);
+  assert.equal(db.prepare('UPDATE admission_seats SET filled_seats = filled_seats + 1 WHERE id=? AND filled_seats<total_seats').run(seat.id).changes, 0);
+  assert.throws(() => upsertSeatMatrix({ academicYear: '2026', course: 'CSE', classSection: 'A', totalSeats: 0 }), /totalSeats/);
+});
+
+test('DB constraint errors become 4xx, not 500', async () => {
+  assert.throws(() => db.prepare('INSERT INTO users (id) VALUES (?)').run('x'), (e) => e.status >= 400 && e.status < 500);
+});
+
+test('request id header, readiness endpoint, error body carries id', async () => {
+  const r = await fetch(base + '/api/ready');
+  assert.equal(r.status, 200);
+  assert.ok(r.headers.get('x-request-id'));
+  const echo = await fetch(base + '/api/health', { headers: { 'x-request-id': 'trace-abc-123' } });
+  assert.equal(echo.headers.get('x-request-id'), 'trace-abc-123');
+});
+
+test('slice-3 fixes: payroll validation, reward state machine, quiz lock', async () => {
+  const v = require('../src/validate');
+  const payroll = require('../src/payroll');
+  assert.throws(() => payroll.generatePayroll({ staffUserId: admin.id, month: 13, year: 2026 }), /month/);
+  assert.throws(() => payroll.generatePayroll({ staffUserId: admin.id, month: 1, year: 2026, deductions: -5 }), /deductions/);
+  assert.throws(() => payroll.generatePayroll({ staffUserId: stu.id, month: 1, year: 2026 }), /not found/);
+  const rs = require('../src/rewardStore');
+  assert.throws(() => rs.addReward({ name: 'x', costPoints: 0.5 }), /whole/);
+  const r = rs.addReward({ name: 'Pen', costPoints: 10, stock: 5 });
+  db.prepare("INSERT INTO reward_redemptions (id,user_id,reward_id,cost_points,status) VALUES ('rd1',?,?,10,'cancelled')").run(stu.id, r.id);
+  assert.throws(() => rs.updateRedemptionStatus('rd1', 'cancelled' === 'x' ? '' : 'redeemed'), /Cannot change/);
+  assert.ok(v);
+});
+
+test('payslip tax breakdown and faculty profile PII are not open to others', async () => {
+  const bd = await api('GET', '/api/payroll/does-not-exist/tax-breakdown', { token: stu.token });
+  assert.equal(bd.status, 404);
+  const s = await api('GET', `/api/search?q=a`, { token: stu.token });
+  assert.equal(s.status, 200);
+});

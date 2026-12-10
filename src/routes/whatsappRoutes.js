@@ -33,9 +33,21 @@ router.get('/me', requireAuth, (req, res) => {
 
 router.put('/me', requireAuth, wrap(async (req, res) => {
   const optIn = req.body?.optIn === true;
+  // Cloud mode: turning alerts on needs proof the person controls the number (WhatsApp code).
+  if (optIn && wa.getConfig().mode === 'cloud') {
+    const r = await wa.requestOptIn({ userId: req.user.id, phone: req.body?.phone });
+    if (r.verified) return res.json({ ok: true, contact: { phone: r.contact.phone, optedIn: true }, welcome: null });
+    return res.json({ ok: true, needsVerification: true, contact: { phone: r.contact.phone, optedIn: false } });
+  }
   const c = wa.setContact({ userId: req.user.id, phone: req.body?.phone, optIn });
   let welcome = null;
   if (optIn) welcome = await wa.sendToUser({ userId: req.user.id, text: '✅ EduAI WhatsApp alerts are on. Reply HELP for commands, STOP to turn off.', kind: 'welcome' });
+  res.json({ ok: true, contact: { phone: c.phone, optedIn: c.optedIn }, welcome: welcome?.status || null });
+}));
+
+router.post('/me/verify', requireAuth, wrap(async (req, res) => {
+  const c = wa.confirmOptIn({ userId: req.user.id, code: req.body?.code });
+  const welcome = await wa.sendToUser({ userId: req.user.id, text: '✅ EduAI WhatsApp alerts are on. Reply HELP for commands, STOP to turn off.', kind: 'welcome' });
   res.json({ ok: true, contact: { phone: c.phone, optedIn: c.optedIn }, welcome: welcome?.status || null });
 }));
 
@@ -60,6 +72,20 @@ router.post('/alerts/attendance', ...staff, wrap(async (req, res) => {
 router.post('/alerts/fees', ...staff, wrap(async (req, res) => {
   const result = await wa.sendFeeReminders({ createdBy: req.user.id });
   audit.record(req.user.id, 'alerts', 'whatsapp', 'fees', result);
+  res.json({ ok: true, result });
+}));
+
+// ---- automation -----------------------------------------------------------
+const auto = require('../whatsappAutomation');
+router.get('/automation', ...staff, (_req, res) => res.json({ ok: true, mode: wa.getConfig().mode, automations: auto.list() }));
+router.put('/automation/:key', ...staff, wrap(async (req, res) => {
+  const a = auto.update(req.params.key, { enabled: req.body?.enabled, config: req.body?.config });
+  audit.record(req.user.id, 'automation', 'whatsapp', req.params.key, { enabled: a.enabled, config: a.config });
+  res.json({ ok: true, automation: a });
+}));
+router.post('/automation/run-now', ...staff, wrap(async (req, res) => {
+  const result = await auto.runDue();
+  audit.record(req.user.id, 'automation-run', 'whatsapp', 'run-now', result);
   res.json({ ok: true, result });
 }));
 

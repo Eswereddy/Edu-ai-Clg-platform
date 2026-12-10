@@ -47,6 +47,8 @@ function createThread({ userId, role, title, body, tags }) {
     err.status = 400;
     throw err;
   }
+  if (String(title).length > 200) throw Object.assign(new Error('title must be at most 200 characters'), { status: 400 });
+  if (body && String(body).length > 5000) throw Object.assign(new Error('body must be at most 5000 characters'), { status: 400 });
   const id = uid();
   const tagStr = Array.isArray(tags) ? tags.join(',') : tags || null;
   db.prepare('INSERT INTO forum_threads (id, user_id, role, title, body, tags) VALUES (?, ?, ?, ?, ?, ?)').run(id, userId, role || null, title, body || null, tagStr);

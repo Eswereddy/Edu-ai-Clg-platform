@@ -205,6 +205,13 @@ app.disable('x-powered-by');
 const trustProxy = process.env.TRUST_PROXY;
 if (trustProxy !== undefined && trustProxy !== '') app.set('trust proxy', Number.isNaN(Number(trustProxy)) ? trustProxy : Number(trustProxy));
 else if (process.env.RENDER || process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+// Request ID: echoed to the client so a user-reported error can be found in the logs.
+app.use((req, res, next) => {
+  const incoming = String(req.get('x-request-id') || '');
+  req.id = /^[\w.-]{6,64}$/.test(incoming) ? incoming : require('crypto').randomUUID();
+  res.setHeader('X-Request-Id', req.id);
+  next();
+});
 app.use(require('./requestContext').middleware); // client IP + user agent for the audit trail
 
 // Security headers. CSP is left off because the single-file frontend relies on
@@ -265,6 +272,16 @@ function extractLatestQuery(body) {
 // ---------------------------------------------------------------------------
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, uptimeSeconds: Math.round(process.uptime()) });
+});
+
+// Readiness: 200 only if the database answers. Use this (not /health) for deploy gating.
+app.get('/api/ready', (req, res) => {
+  try {
+    require('./db').db.prepare('SELECT 1').get();
+    res.json({ ok: true, db: 'up', schemaVersion: require('./db').db.prepare('PRAGMA user_version').get().user_version });
+  } catch (e) {
+    res.status(503).json({ ok: false, db: 'down' });
+  }
 });
 
 app.get('/api/ai/status', (req, res) => {
@@ -534,8 +551,8 @@ app.use((req, res) => {
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {
   const status = err.status || err.statusCode || 500;
-  if (status >= 500) console.error('[unhandled]', req.method, req.originalUrl, err.message);
-  res.status(status).json({ ok: false, error: status >= 500 ? 'Internal server error' : err.message });
+  if (status >= 500) console.error('[unhandled]', req.id, req.method, req.originalUrl, err.message);
+  res.status(status).json({ ok: false, error: status >= 500 ? 'Internal server error' : err.message, requestId: req.id });
 });
 
 // ---------------------------------------------------------------------------
@@ -564,6 +581,7 @@ function start() {
   });
   const wss = ws.attach(httpServer);
   scheduler.start();
+  require('./whatsappAutomation').start();
   require('./backup').startBackups({ db: require('./db').db });
   // ws does not auto-close its WebSocketServer when the underlying HTTP
   // server closes (it only stops accepting new upgrades) — without this,
@@ -575,7 +593,21 @@ function start() {
 }
 
 if (require.main === module) {
-  start();
+  const srv = start();
+  // Graceful shutdown: stop accepting requests, let in-flight ones finish, then close the DB cleanly.
+  let closing = false;
+  const shutdown = (sig) => {
+    if (closing) return; closing = true;
+    console.log(`[shutdown] ${sig} received, draining...`);
+    const force = setTimeout(() => process.exit(1), 10000); force.unref();
+    srv.close(() => {
+      try { require('./db').db.close(); } catch { /* already closed */ }
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('unhandledRejection', (r) => console.error('[unhandledRejection]', r));
 }
 
 module.exports = { app, start };

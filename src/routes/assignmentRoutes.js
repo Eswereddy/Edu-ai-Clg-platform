@@ -68,6 +68,9 @@ router.get('/mine/submissions', requireAuth, requireRole('student'), (req, res) 
 });
 
 router.get('/:id/submissions', requireAuth, requireRole('faculty', 'admin'), (req, res) => {
+  const a = require('../db').db.prepare('SELECT * FROM assignments WHERE id=?').get(req.params.id);
+  if (!a) return res.status(404).json({ ok: false, error: 'Assignment not found' });
+  if (req.user.role === 'faculty' && a.faculty_id && a.faculty_id !== req.user.id) return res.status(403).json({ ok: false, error: 'Not your assignment' });
   res.json({ ok: true, submissions: assignments.listSubmissions(req.params.id), stats: assignments.assignmentStats(req.params.id) });
 });
 

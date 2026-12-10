@@ -54,6 +54,7 @@ test('phone numbers: validated, encrypted at rest, unique, consent required', as
   assert.throws(() => wa.normalizePhone('123'));
   assert.equal((await api('PUT', '/api/whatsapp/me', { token: parent.token, body: { phone: 'abc', optIn: true } })).status, 400);
   const ok = await api('PUT', '/api/whatsapp/me', { token: parent.token, body: { phone: '98765 43210', optIn: true } });
+  db.prepare("UPDATE wa_contacts SET verified_at=datetime('now') WHERE user_id=?").run(parent.id); // as if the OTP step was completed
   assert.equal(ok.status, 200);
   assert.equal(ok.json.contact.optedIn, true);
   const raw = db.prepare('SELECT phone_enc FROM wa_contacts WHERE user_id=?').get(parent.id).phone_enc;
@@ -126,7 +127,8 @@ test('webhook: verification handshake, signature required, parent bot answers on
 });
 
 test('admin alerts and broadcasts reach only opted-in people; students cannot use staff tools', async () => {
-  await api('PUT', '/api/whatsapp/me', { token: parent.token, body: { phone: '98765 43210', optIn: true } });
+  wa.setContact({ userId: parent.id, phone: '98765 43210', optIn: true });
+  db.prepare("UPDATE wa_contacts SET verified_at=datetime('now') WHERE user_id=?").run(parent.id); // as if the OTP step was completed
   const out = [];
   wa.setTransport(async (_u, opts) => { out.push(JSON.parse(opts.body).text.body); return { ok: true, json: async () => ({ messages: [{ id: 'x' }] }) }; });
 
@@ -188,4 +190,36 @@ test('admission enquiry: public, validated, de-duplicated, spam-guarded, referra
 
   const msg = await api('POST', `/api/leads/${id}/whatsapp`, { token: admin.token, body: { text: 'Visit us on Saturday' } });
   assert.equal(msg.json.status, 'sent');
+});
+
+
+test('cloud mode: opt-in requires a WhatsApp code; wrong/expired codes fail; unverified numbers get nothing', async () => {
+  Object.assign(process.env, { WHATSAPP_TOKEN: 'tok', WHATSAPP_PHONE_NUMBER_ID: '555' });
+  const sent = [];
+  wa.setTransport(async (_u, opts) => { sent.push(JSON.parse(opts.body)); return { ok: true, json: async () => ({ messages: [{ id: 'm' + sent.length }] }) }; });
+  db.prepare('DELETE FROM wa_contacts WHERE user_id=?').run(student.id);
+  const r = await api('PUT', '/api/whatsapp/me', { token: student.token, body: { phone: '90000 22222', optIn: true } });
+  assert.equal(r.json.needsVerification, true);
+  assert.equal(db.prepare('SELECT opted_in FROM wa_contacts WHERE user_id=?').get(student.id).opted_in, 0);
+  const code = /code is (\d{6})/.exec(sent[0].text.body)[1];
+  // unverified contact cannot be messaged
+  assert.equal((await wa.sendToUser({ userId: student.id, text: 'hi', force: true })).status, 'unverified');
+  assert.equal((await api('POST', '/api/whatsapp/me/verify', { token: student.token, body: { code: '000000' } })).status, 400);
+  const ok = await api('POST', '/api/whatsapp/me/verify', { token: student.token, body: { code } });
+  assert.equal(ok.json.contact.optedIn, true);
+  assert.equal(db.prepare('SELECT opted_in FROM wa_contacts WHERE user_id=?').get(student.id).opted_in, 1);
+  // code is single use
+  assert.equal((await api('POST', '/api/whatsapp/me/verify', { token: student.token, body: { code } })).status, 400);
+  delete process.env.WHATSAPP_TOKEN; delete process.env.WHATSAPP_PHONE_NUMBER_ID; wa.setTransport(null);
+});
+
+test('automation: admin config validated; link mode never auto-sends', async () => {
+  const bad = await api('PUT', '/api/whatsapp/automation/attendance_alerts', { token: admin.token, body: { enabled: true, config: { threshold: 500 } } });
+  assert.equal(bad.status, 400);
+  const good = await api('PUT', '/api/whatsapp/automation/fee_reminders', { token: admin.token, body: { enabled: true, config: { everyDays: 3 } } });
+  assert.equal(good.json.automation.config.everyDays, 3);
+  assert.equal((await api('PUT', '/api/whatsapp/automation/nope', { token: admin.token, body: { enabled: true } })).status, 404);
+  assert.equal((await api('GET', '/api/whatsapp/automation', { token: student.token })).status, 403);
+  const run = await api('POST', '/api/whatsapp/automation/run-now', { token: admin.token });
+  assert.equal(run.json.result.skipped, 'link-mode');
 });

@@ -129,6 +129,7 @@ router.post('/announcements', requireAuth, requireRole('faculty', 'admin'), (req
   db.prepare('INSERT INTO announcements (id, target_role, title, body, created_by) VALUES (?, ?, ?, ?, ?)').run(
     id, targetRole, title, body || '', req.user.id
   );
+  require('../whatsappAutomation').onAnnouncement({ targetRole, title, body, createdBy: req.user.id });
   res.status(201).json({ ok: true, id });
 });
 

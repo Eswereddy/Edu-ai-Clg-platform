@@ -3,6 +3,7 @@
 
 const crypto = require('crypto');
 const { db } = require('./db');
+const v = require('./validate');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS canteen_menu (
@@ -34,7 +35,7 @@ function addMenuItem({ itemName, category, price }) {
   if (!itemName || price == null) throw Object.assign(new Error('itemName and price are required'), { status: 400 });
   const id = uid();
   db.prepare('INSERT INTO canteen_menu (id, item_name, category, price) VALUES (?,?,?,?)')
-    .run(id, itemName, category || null, Number(price));
+    .run(id, itemName, category || null, v.num(price, 'price', { min: 0, max: 100000 }));
   return db.prepare('SELECT * FROM canteen_menu WHERE id = ?').get(id);
 }
 
@@ -59,7 +60,7 @@ function placeOrder({ userId, items }) {
     if (!menuItem || !menuItem.available) {
       throw Object.assign(new Error(`Menu item ${line.itemId} is not available`), { status: 409 });
     }
-    const qty = Number(line.qty) || 1;
+    const qty = v.num(line.qty ?? 1, 'qty', { min: 1, max: 50, integer: true });
     total += menuItem.price * qty;
     resolved.push({ itemId: menuItem.id, itemName: menuItem.item_name, price: menuItem.price, qty });
   }

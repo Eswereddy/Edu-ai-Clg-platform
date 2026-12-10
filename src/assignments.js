@@ -93,6 +93,10 @@ function submit({ assignmentId, studentId, content, uploadId }) {
     err.status = 400;
     throw err;
   }
+  const prior = getSubmission(assignmentId, studentId);
+  if (prior && prior.marks != null) {
+    throw Object.assign(new Error('Already graded; resubmission is closed'), { status: 409 });
+  }
   const isLate = assignment.due_date ? new Date() > new Date(assignment.due_date) : false;
   const id = uid();
   db.prepare(

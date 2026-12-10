@@ -2,7 +2,7 @@
 // PDF report, and an AI recovery plan. Reads the existing `attendance`
 // table only; never writes to it.
 const express = require('express');
-const { requireAuth, requireRole } = require('../auth');
+const { requireAuth, requireRole, canAccessStudent } = require('../auth');
 const { db } = require('../db');
 const tools = require('../attendanceTools');
 const audit = require('../audit');
@@ -14,7 +14,10 @@ module.exports = ({ apiKey, model }) => {
   function resolveStudentId(req) {
     // Students see their own; faculty/admin/parent can pass ?studentId=
     if (req.user.role === 'student') return req.user.id;
-    return req.query.studentId || req.body?.studentId;
+    const id = req.query.studentId || req.body?.studentId;
+    // parents may only look at their own linked children; staff see anyone
+    if (id && !canAccessStudent(req.user, String(id))) return null;
+    return id;
   }
 
   router.get('/breakdown', (req, res) => {
@@ -51,10 +54,14 @@ module.exports = ({ apiKey, model }) => {
     if (!studentId) return res.status(400).json({ ok: false, error: 'studentId is required' });
     const requiredPercent = req.body?.requiredPercent ? Number(req.body.requiredPercent) : 75;
     const student = db.prepare('SELECT name FROM users WHERE id = ?').get(studentId);
-    const breakdown = tools.deficitCalculator(studentId, requiredPercent);
-    const result = await tools.recoveryPlan({ apiKey, model, studentName: student?.name, breakdown });
-    audit.record(req.user.id, 'generate', 'attendance_recovery_plan', studentId, { aiGenerated: result.aiGenerated });
-    res.json({ ok: true, requiredPercent, ...result });
+    try {
+      const breakdown = tools.deficitCalculator(studentId, requiredPercent);
+      const result = await tools.recoveryPlan({ apiKey, model, studentName: student?.name, breakdown });
+      audit.record(req.user.id, 'generate', 'attendance_recovery_plan', studentId, { aiGenerated: result.aiGenerated });
+      res.json({ ok: true, requiredPercent, ...result });
+    } catch (e) {
+      res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : 'Could not build the recovery plan' });
+    }
   });
 
   return router;

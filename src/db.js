@@ -13,7 +13,44 @@ const { DatabaseSync } = require('node:sqlite');
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'eduai.db');
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
-const db = new DatabaseSync(DB_PATH);
+const rawDb = new DatabaseSync(DB_PATH);
+
+// Database errors that come from bad client input (missing/invalid fields, unknown ids, duplicates)
+// must surface as 4xx, never as a 500 with SQL details. Every `catch (e) { res.status(e.status || 500) }`
+// in the routes picks this up automatically, so one place fixes all ~800 call sites.
+function httpFromSqlite(e) {
+  if (!e || e.status) return e;
+  const msg = String(e.message || '');
+  let status = 0; let message = '';
+  if (/FOREIGN KEY constraint failed/i.test(msg)) { status = 404; message = 'Related record not found'; }
+  else if (/UNIQUE constraint failed/i.test(msg)) { status = 409; message = 'Already exists (UNIQUE constraint failed)'; }
+  else if (/NOT NULL constraint failed|CHECK constraint failed/i.test(msg)) { status = 400; message = 'Missing or invalid value'; }
+  else if (/cannot be bound|Provided value cannot be bound/i.test(msg)) { status = 400; message = 'Missing or invalid field'; }
+  if (!status) return e;
+  const out = new Error(message);
+  out.status = status; out.cause = e; out.sqlite = msg;
+  return out;
+}
+const STMT_METHODS = new Set(['run', 'get', 'all', 'iterate']);
+function guardStatement(stmt) {
+  return new Proxy(stmt, {
+    get(target, prop) {
+      const v = target[prop];
+      if (typeof v !== 'function') return v;
+      if (STMT_METHODS.has(prop)) return (...args) => { try { return v.apply(target, args); } catch (e) { throw httpFromSqlite(e); } };
+      return v.bind(target);
+    },
+  });
+}
+const db = new Proxy(rawDb, {
+  get(target, prop) {
+    const v = target[prop];
+    if (typeof v !== 'function') return v;
+    if (prop === 'prepare') return (...args) => guardStatement(v.apply(target, args));
+    if (prop === 'exec') return (...args) => { try { return v.apply(target, args); } catch (e) { throw httpFromSqlite(e); } };
+    return v.bind(target);
+  },
+});
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 // Performance tuning (all safe with WAL): NORMAL sync is the standard WAL pairing and

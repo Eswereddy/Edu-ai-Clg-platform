@@ -39,17 +39,24 @@ router.get('/upcoming', requireAuth, (req, res) => {
 router.get('/range', requireAuth, (req, res) => {
   const { start, end } = req.query;
   if (!start || !end) return res.status(400).json({ ok: false, error: 'start and end query params (YYYY-MM-DD) are required' });
-  res.json({ ok: true, events: events.allInRange(start, end) });
+  res.json({ ok: true, events: events.allInRange(start, end, req.user.role) });
 });
 
 router.get('/:id', requireAuth, (req, res) => {
   const event = events.getEvent(req.params.id);
   if (!event) return res.status(404).json({ ok: false, error: 'Not found' });
+  const staff = ['admin', 'ai-admin', 'faculty'].includes(req.user.role);
+  if (!staff && event.target_role && event.target_role !== 'all' && event.target_role !== req.user.role) {
+    return res.status(404).json({ ok: false, error: 'Not found' });
+  }
   res.json({ ok: true, event, rsvpSummary: events.rsvpSummary(req.params.id) });
 });
 
 router.patch('/:id', requireAuth, requireRole('admin', 'ai-admin', 'faculty'), (req, res) => {
   try {
+  const ev = events.getEvent(req.params.id);
+  if (!ev) return res.status(404).json({ ok: false, error: 'Not found' });
+  if (req.user.role === 'faculty' && ev.created_by !== req.user.id) return res.status(403).json({ ok: false, error: 'Only the creator or an admin can change this event' });
     const event = events.updateEvent(req.params.id, req.body || {});
     res.json({ ok: true, event });
   } catch (e) {
@@ -58,6 +65,9 @@ router.patch('/:id', requireAuth, requireRole('admin', 'ai-admin', 'faculty'), (
 });
 
 router.delete('/:id', requireAuth, requireRole('admin', 'ai-admin', 'faculty'), (req, res) => {
+  const ev = events.getEvent(req.params.id);
+  if (!ev) return res.status(404).json({ ok: false, error: 'Not found' });
+  if (req.user.role === 'faculty' && ev.created_by !== req.user.id) return res.status(403).json({ ok: false, error: 'Only the creator or an admin can change this event' });
   const removed = events.deleteEvent(req.params.id);
   if (!removed) return res.status(404).json({ ok: false, error: 'Not found' });
   audit.record(req.user.id, 'delete', 'event', req.params.id, null);

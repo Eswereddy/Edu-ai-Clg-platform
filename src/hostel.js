@@ -38,7 +38,7 @@ function addRoom({ hostelName, roomNumber, roomType, capacity }) {
   const id = uid();
   db.prepare(
     'INSERT INTO hostel_rooms (id, hostel_name, room_number, room_type, capacity) VALUES (?,?,?,?,?)'
-  ).run(id, hostelName, roomNumber, roomType || 'shared', capacity ? Number(capacity) : 1);
+  ).run(id, hostelName, roomNumber, roomType || 'shared', require('./validate').num(capacity, 'capacity', { min: 1, max: 50, integer: true, fallback: 1 }));
   return db.prepare('SELECT * FROM hostel_rooms WHERE id = ?').get(id);
 }
 

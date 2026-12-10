@@ -7,6 +7,7 @@
 
 const crypto = require('crypto');
 const { db } = require('./db');
+const v = require('./validate');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS semesters (
@@ -125,7 +126,7 @@ function addSubject(semesterId, { subjectName, subjectCode, credits, facultyId }
   const id = uid();
   db.prepare(
     'INSERT INTO semester_subjects (id, semester_id, subject_name, subject_code, credits, faculty_id) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(id, semesterId, subjectName, subjectCode || null, credits != null ? Number(credits) : 3, facultyId || null);
+  ).run(id, semesterId, subjectName, subjectCode || null, v.num(credits, 'credits', { min: 0, max: 30, fallback: 3 }), facultyId || null);
   return db.prepare('SELECT * FROM semester_subjects WHERE id = ?').get(id);
 }
 
@@ -147,7 +148,7 @@ function updateSubject(id, { subjectName, subjectCode, credits, facultyId }) {
   ).run(
     subjectName != null ? subjectName : existing.subject_name,
     subjectCode !== undefined ? subjectCode : existing.subject_code,
-    credits != null ? Number(credits) : existing.credits,
+    credits != null ? v.num(credits, 'credits', { min: 0, max: 30 }) : existing.credits,
     facultyId !== undefined ? facultyId : existing.faculty_id,
     id
   );
@@ -170,7 +171,9 @@ function upsertResult({ studentId, semesterId, subjectId, marksObtained, maxMark
   if (studentId == null || marksObtained == null) {
     throw Object.assign(new Error('studentId and marksObtained are required'), { status: 400 });
   }
-  const max = maxMarks != null ? Number(maxMarks) : 100;
+  const max = v.num(maxMarks, 'maxMarks', { min: 1, max: 1000, fallback: 100 });
+  v.num(marksObtained, 'marksObtained', { min: 0, max });
+  v.userExists(db, studentId, 'Student', ['student']);
   const { letter, point } = gradeFor(Number(marksObtained), max);
   const existing = db.prepare('SELECT id FROM results WHERE student_id = ? AND subject_id = ?').get(studentId, subjectId);
   if (existing) {

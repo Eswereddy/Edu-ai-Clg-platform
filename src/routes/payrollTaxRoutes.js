@@ -72,6 +72,11 @@ router.post('/generate-with-tax', requireAuth, requireRole('admin', 'ai-admin'),
 });
 
 router.get('/:id/tax-breakdown', requireAuth, (req, res) => {
+  const run = require('../payroll').getRun(req.params.id);
+  if (!run) return res.status(404).json({ ok: false, error: 'Not found' });
+  if (run.staff_user_id !== req.user.id && !['admin', 'ai-admin'].includes(req.user.role)) {
+    return res.status(403).json({ ok: false, error: 'Not authorized' });
+  }
   const breakdown = payrollTax.getTaxBreakdown(req.params.id);
   if (!breakdown) return res.status(404).json({ ok: false, error: 'Not found' });
   res.json({ ok: true, breakdown });

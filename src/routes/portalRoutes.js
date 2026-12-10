@@ -54,6 +54,8 @@ router.post('/classes', requireAuth, requireRole('admin', 'ai-admin'), (req, res
 router.get('/profile/faculty/:userId', requireAuth, (req, res) => {
   const profile = db.prepare('SELECT * FROM faculty_profiles WHERE user_id = ?').get(req.params.userId);
   if (!profile) return res.status(404).json({ ok: false, error: 'No profile on file yet' });
+  const privileged = req.user.id === req.params.userId || ['admin', 'ai-admin'].includes(req.user.role);
+  if (!privileged) { delete profile.phone; delete profile.employee_id; }
   res.json({ ok: true, profile });
 });
 
