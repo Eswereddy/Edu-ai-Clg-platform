@@ -37,6 +37,8 @@ function send(senderId, recipientId, body) {
     err.status = 400;
     throw err;
   }
+  if (text.length > 4000) throw Object.assign(new Error('Message is too long (max 4000 characters)'), { status: 400 });
+  if (!db.prepare('SELECT 1 FROM users WHERE id=?').get(String(recipientId))) throw Object.assign(new Error('Recipient not found'), { status: 404 });
   const id = uid();
   db.prepare('INSERT INTO direct_messages (id, sender_id, recipient_id, body) VALUES (?, ?, ?, ?)').run(id, senderId, recipientId, text.slice(0, 4000));
   return db.prepare('SELECT * FROM direct_messages WHERE id = ?').get(id);
