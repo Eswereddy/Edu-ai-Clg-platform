@@ -36,9 +36,12 @@ function uid() {
 
 function addReward({ name, description, costPoints, stock }) {
   if (!name || !costPoints) throw Object.assign(new Error('name and costPoints are required'), { status: 400 });
+  const v = require('./validate');
+  const cost = v.num(costPoints, 'costPoints', { min: 1, max: 1000000, integer: true });
+  const stk = stock != null && stock !== '' ? v.num(stock, 'stock', { min: 0, max: 1000000, integer: true }) : null;
   const id = uid();
   db.prepare('INSERT INTO reward_catalog (id, name, description, cost_points, stock) VALUES (?, ?, ?, ?, ?)').run(
-    id, name, description || null, Number(costPoints), stock != null ? Number(stock) : null
+    id, name, description || null, cost, stk
   );
   return db.prepare('SELECT * FROM reward_catalog WHERE id = ?').get(id);
 }
@@ -77,7 +80,13 @@ function updateRedemptionStatus(id, status) {
   if (!['redeemed', 'fulfilled', 'cancelled'].includes(status)) throw Object.assign(new Error('Invalid status'), { status: 400 });
   const row = db.prepare('SELECT * FROM reward_redemptions WHERE id = ?').get(id);
   if (!row) throw Object.assign(new Error('Not found'), { status: 404 });
-  if (status === 'cancelled' && row.status !== 'cancelled') {
+  const allowed = { redeemed: ['fulfilled', 'cancelled'] };
+  if (row.status === status) return row;
+  if (!(allowed[row.status] || []).includes(status)) {
+    throw Object.assign(new Error(`Cannot change a ${row.status} redemption to ${status}`), { status: 409 });
+  }
+  if (status === 'cancelled') {
+    if (row.reward_id) db.prepare('UPDATE reward_catalog SET stock = stock + 1 WHERE id = ? AND stock IS NOT NULL').run(row.reward_id);
     // Refund points on cancellation.
     gamification.awardPoints(row.user_id, row.cost_points, 'Reward redemption cancelled — refund');
   }

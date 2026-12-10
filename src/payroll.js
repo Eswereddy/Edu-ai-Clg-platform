@@ -42,7 +42,10 @@ function uid() {
 }
 
 function upsertProfile({ userId, employeeCode, designation, department, dateOfJoining, basicSalary }) {
+  const v = require('./validate');
   if (!userId) throw Object.assign(new Error('userId is required'), { status: 400 });
+  v.userExists(db, userId, 'Staff user', ['faculty', 'admin', 'ai-admin']);
+  if (basicSalary != null && basicSalary !== '') v.num(basicSalary, 'basicSalary', { min: 0, max: 100000000 });
   const existing = db.prepare('SELECT * FROM staff_profiles WHERE user_id = ?').get(userId);
   if (existing) {
     db.prepare(
@@ -71,9 +74,16 @@ function listProfiles() {
 }
 
 function generatePayroll({ staffUserId, month, year, allowances = 0, deductions = 0, generatedBy }) {
+  const v = require('./validate');
+  v.userExists(db, staffUserId, 'Staff user', ['faculty', 'admin', 'ai-admin']);
+  month = v.num(month, 'month', { min: 1, max: 12, integer: true });
+  year = v.num(year, 'year', { min: 2000, max: 2100, integer: true });
+  allowances = v.num(allowances, 'allowances', { min: 0, max: 100000000, fallback: 0 });
+  deductions = v.num(deductions, 'deductions', { min: 0, max: 100000000, fallback: 0 });
   const profile = getProfile(staffUserId);
   const basic = profile ? profile.basic_salary : 0;
   const netPay = Number(basic) + Number(allowances) - Number(deductions);
+  if (netPay < 0) throw Object.assign(new Error('Deductions exceed pay; net pay cannot be negative'), { status: 400 });
   const existing = db.prepare('SELECT * FROM payroll_runs WHERE staff_user_id = ? AND month = ? AND year = ?')
     .get(staffUserId, month, year);
   if (existing) {

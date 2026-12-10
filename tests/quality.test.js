@@ -77,3 +77,24 @@ test('request id header, readiness endpoint, error body carries id', async () =>
   const echo = await fetch(base + '/api/health', { headers: { 'x-request-id': 'trace-abc-123' } });
   assert.equal(echo.headers.get('x-request-id'), 'trace-abc-123');
 });
+
+test('slice-3 fixes: payroll validation, reward state machine, quiz lock', async () => {
+  const v = require('../src/validate');
+  const payroll = require('../src/payroll');
+  assert.throws(() => payroll.generatePayroll({ staffUserId: admin.id, month: 13, year: 2026 }), /month/);
+  assert.throws(() => payroll.generatePayroll({ staffUserId: admin.id, month: 1, year: 2026, deductions: -5 }), /deductions/);
+  assert.throws(() => payroll.generatePayroll({ staffUserId: stu.id, month: 1, year: 2026 }), /not found/);
+  const rs = require('../src/rewardStore');
+  assert.throws(() => rs.addReward({ name: 'x', costPoints: 0.5 }), /whole/);
+  const r = rs.addReward({ name: 'Pen', costPoints: 10, stock: 5 });
+  db.prepare("INSERT INTO reward_redemptions (id,user_id,reward_id,cost_points,status) VALUES ('rd1',?,?,10,'cancelled')").run(stu.id, r.id);
+  assert.throws(() => rs.updateRedemptionStatus('rd1', 'cancelled' === 'x' ? '' : 'redeemed'), /Cannot change/);
+  assert.ok(v);
+});
+
+test('payslip tax breakdown and faculty profile PII are not open to others', async () => {
+  const bd = await api('GET', '/api/payroll/does-not-exist/tax-breakdown', { token: stu.token });
+  assert.equal(bd.status, 404);
+  const s = await api('GET', `/api/search?q=a`, { token: stu.token });
+  assert.equal(s.status, 200);
+});

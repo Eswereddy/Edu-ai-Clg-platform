@@ -20,6 +20,10 @@ module.exports = function createQuizRouter({ apiKey, model }) {
 
   router.post('/:id/questions', requireAuth, requireRole('faculty', 'admin'), (req, res) => {
     try {
+      const qz = quiz.getQuiz(req.params.id);
+      if (!qz) return res.status(404).json({ ok: false, error: 'Quiz not found' });
+      if (req.user.role === 'faculty' && qz.created_by !== req.user.id) return res.status(403).json({ ok: false, error: 'Not your quiz' });
+      if (qz.is_published) return res.status(409).json({ ok: false, error: 'Quiz is already published; questions are locked' });
       const question = quiz.addQuestion(req.params.id, req.body || {});
       res.status(201).json({ ok: true, question });
     } catch (e) {
@@ -72,10 +76,13 @@ module.exports = function createQuizRouter({ apiKey, model }) {
     const q = quiz.getQuiz(req.params.id);
     if (!q) return res.status(404).json({ ok: false, error: 'Not found' });
     const isOwnerOrStaff = ['admin', 'ai-admin'].includes(req.user.role) || q.created_by === req.user.id;
+    if (!isOwnerOrStaff && !q.is_published) return res.status(404).json({ ok: false, error: 'Not found' });
     res.json({ ok: true, quiz: q, questions: quiz.listQuestions(req.params.id, { hideAnswers: !isOwnerOrStaff }) });
   });
 
   router.post('/:id/start', requireAuth, requireRole('student'), (req, res) => {
+    const qz = quiz.getQuiz(req.params.id);
+    if (!qz || !qz.is_published) return res.status(404).json({ ok: false, error: 'Not found' });
     const attempt = quiz.startAttempt(req.params.id, req.user.id);
     res.json({ ok: true, attempt });
   });
