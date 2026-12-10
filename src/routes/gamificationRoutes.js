@@ -32,7 +32,12 @@ router.get('/leaderboard', requireAuth, (req, res) => {
 router.post('/award', requireAuth, requireRole('faculty', 'admin', 'ai-admin'), (req, res) => {
   const { userId, points, reason } = req.body || {};
   if (!userId || !points) return res.status(400).json({ ok: false, error: 'userId and points are required' });
-  const capped = Math.max(-100, Math.min(100, Number(points)));
+  const n = Number(points);
+  if (!Number.isFinite(n)) return res.status(400).json({ ok: false, error: 'points must be a number' });
+  const target = require('../db').db.prepare('SELECT id, role FROM users WHERE id=?').get(String(userId));
+  if (!target || target.role !== 'student') return res.status(404).json({ ok: false, error: 'Student not found' });
+  if (target.id === req.user.id) return res.status(403).json({ ok: false, error: 'You cannot award points to yourself' });
+  const capped = Math.max(-100, Math.min(100, Math.trunc(n)));
   const result = gamification.awardPoints(userId, capped, reason || `Awarded by ${req.user.name}`);
   res.json({ ok: true, ...result });
 });

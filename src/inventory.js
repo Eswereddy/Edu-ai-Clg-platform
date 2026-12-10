@@ -4,6 +4,7 @@
 
 const crypto = require('crypto');
 const { db } = require('./db');
+const v = require('./validate');
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS inventory_items (
@@ -37,7 +38,7 @@ function uid() {
 function addItem({ name, category, unit, totalQty }) {
   if (!name) throw Object.assign(new Error('name is required'), { status: 400 });
   const id = uid();
-  const qty = totalQty != null ? Number(totalQty) : 0;
+  const qty = v.num(totalQty, 'totalQty', { min: 0, max: 1000000, integer: true, fallback: 0 });
   db.prepare(
     'INSERT INTO inventory_items (id, name, category, unit, total_qty, available_qty) VALUES (?,?,?,?,?,?)'
   ).run(id, name, category || null, unit || 'unit', qty, qty);
@@ -61,7 +62,7 @@ function listItems() {
 function issueItem({ itemId, issuedTo, qty, issuedBy }) {
   const item = db.prepare('SELECT * FROM inventory_items WHERE id = ?').get(itemId);
   if (!item) throw Object.assign(new Error('Item not found'), { status: 404 });
-  const issueQty = Number(qty) || 1;
+  const issueQty = v.num(qty, 'qty', { min: 1, max: 1000000, integer: true, fallback: 1 });
   if (item.available_qty < issueQty) throw Object.assign(new Error('Not enough stock available'), { status: 409 });
   if (!issuedTo) throw Object.assign(new Error('issuedTo is required'), { status: 400 });
   const id = uid();
