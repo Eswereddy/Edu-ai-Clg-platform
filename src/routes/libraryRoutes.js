@@ -1,6 +1,6 @@
 // /api/library/* — catalog browsing, issue/return workflow.
 const express = require('express');
-const { requireAuth, requireRole } = require('../auth');
+const { requireAuth, requireRole, canAccessStudent } = require('../auth');
 const library = require('../library');
 const audit = require('../audit');
 const notify = require('../notify'); // additive: notify student of new loan / due date
@@ -64,6 +64,7 @@ router.get('/my-loans', requireAuth, requireRole('student'), (req, res) => {
 });
 
 router.get('/loans/:studentId', requireAuth, requireRole('admin', 'ai-admin', 'faculty', 'parent'), (req, res) => {
+  if (!canAccessStudent(req.user, req.params.studentId)) return res.status(403).json({ ok: false, error: 'Not allowed' });
   res.json({ ok: true, loans: library.listIssuesForStudent(req.params.studentId) });
 });
 

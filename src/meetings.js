@@ -65,6 +65,7 @@ function confirm(id, userId) {
   const row = getById(id);
   if (!row) throw Object.assign(new Error('Meeting request not found'), { status: 404 });
   if (row.requester_id !== userId && row.recipient_id !== userId) throw Object.assign(new Error('Not authorized'), { status: 403 });
+  if (!['pending', 'slot_suggested'].includes(row.status)) throw Object.assign(new Error('This request is already ' + row.status), { status: 409 });
   db.prepare(`UPDATE meeting_requests SET status = 'confirmed', updated_at = datetime('now') WHERE id = ?`).run(id);
   return getById(id);
 }
@@ -73,6 +74,7 @@ function decline(id, userId) {
   const row = getById(id);
   if (!row) throw Object.assign(new Error('Meeting request not found'), { status: 404 });
   if (row.requester_id !== userId && row.recipient_id !== userId) throw Object.assign(new Error('Not authorized'), { status: 403 });
+  if (!['pending', 'slot_suggested'].includes(row.status)) throw Object.assign(new Error('This request is already ' + row.status), { status: 409 });
   db.prepare(`UPDATE meeting_requests SET status = 'declined', updated_at = datetime('now') WHERE id = ?`).run(id);
   return getById(id);
 }

@@ -7,6 +7,7 @@
 // normally.
 
 const crypto = require('crypto');
+const v = require('./validate');
 const { db } = require('./db');
 
 db.exec(`
@@ -89,13 +90,13 @@ function upsertSeatMatrix({ academicYear, course, classSection, totalSeats }) {
     'SELECT * FROM admission_seats WHERE academic_year = ? AND course = ? AND class_section = ?'
   ).get(academicYear, course, classSection);
   if (existing) {
-    db.prepare('UPDATE admission_seats SET total_seats = ? WHERE id = ?').run(Number(totalSeats), existing.id);
+    db.prepare('UPDATE admission_seats SET total_seats = ? WHERE id = ?').run(v.num(totalSeats, 'totalSeats', { min: existing.filled_seats, max: 100000, integer: true }), existing.id);
     return db.prepare('SELECT * FROM admission_seats WHERE id = ?').get(existing.id);
   }
   const id = uid();
   db.prepare(
     'INSERT INTO admission_seats (id, academic_year, course, class_section, total_seats) VALUES (?,?,?,?,?)'
-  ).run(id, academicYear, course, classSection, Number(totalSeats));
+  ).run(id, academicYear, course, classSection, v.num(totalSeats, 'totalSeats', { min: 0, max: 100000, integer: true }));
   return db.prepare('SELECT * FROM admission_seats WHERE id = ?').get(id);
 }
 
@@ -120,6 +121,7 @@ function findSeatRow(course, classSection, academicYear) {
  * the student (matches how every other part of this app authenticates —
  * no separate "applicant" login system to maintain).
  */
+const inFlight = new Set();
 async function review(id, { status, reviewedBy, reviewNote, academicYear }) {
   const row = getById(id);
   if (!row) throw Object.assign(new Error('Application not found'), { status: 404 });
@@ -130,25 +132,35 @@ async function review(id, { status, reviewedBy, reviewNote, academicYear }) {
     throw Object.assign(new Error('This application has already been finalized'), { status: 409 });
   }
 
+  // Two reviewers clicking Approve at once must not both pass the checks below.
+  if (inFlight.has(id)) throw Object.assign(new Error('This application is being processed'), { status: 409 });
+  inFlight.add(id);
+  try {
   let tempPassword = null;
   let createdUserId = null;
 
   if (status === 'approved') {
     const seatRow = findSeatRow(row.course_applied, row.class_section, academicYear);
-    if (seatRow && seatRow.filled_seats >= seatRow.total_seats) {
-      throw Object.assign(new Error('No seats remaining for this course/section'), { status: 409 });
-    }
-    const { registerUser } = require('./auth');
-    tempPassword = crypto.randomBytes(6).toString('base64url');
-    const user = await registerUser({
-      name: row.applicant_name,
-      email: row.email,
-      password: tempPassword,
-      role: 'student',
-    });
-    createdUserId = user.id;
+    let claimed = false;
     if (seatRow) {
-      db.prepare('UPDATE admission_seats SET filled_seats = filled_seats + 1 WHERE id = ?').run(seatRow.id);
+      // atomic claim: only succeeds while a seat is still free
+      const r = db.prepare('UPDATE admission_seats SET filled_seats = filled_seats + 1 WHERE id = ? AND filled_seats < total_seats').run(seatRow.id);
+      if (!r.changes) throw Object.assign(new Error('No seats remaining for this course/section'), { status: 409 });
+      claimed = true;
+    }
+    try {
+      const { registerUser } = require('./auth');
+      tempPassword = crypto.randomBytes(6).toString('base64url');
+      const user = await registerUser({
+        name: row.applicant_name,
+        email: row.email,
+        password: tempPassword,
+        role: 'student',
+      });
+      createdUserId = user.id;
+    } catch (e) {
+      if (claimed) db.prepare('UPDATE admission_seats SET filled_seats = filled_seats - 1 WHERE id = ?').run(seatRow.id);
+      throw e;
     }
   }
 
@@ -159,6 +171,7 @@ async function review(id, { status, reviewedBy, reviewNote, academicYear }) {
   ).run(status, reviewedBy || null, reviewNote || null, createdUserId, id);
 
   return { application: getById(id), tempPassword, createdUserId };
+  } finally { inFlight.delete(id); }
 }
 
 module.exports = {

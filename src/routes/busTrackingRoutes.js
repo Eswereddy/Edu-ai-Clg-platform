@@ -3,7 +3,7 @@
 // payrollRoutes + payrollTaxRoutes both mounting under /api/payroll) —
 // distinct sub-paths, so nothing here can collide with existing routes.
 const express = require('express');
-const { requireAuth, requireRole } = require('../auth');
+const { requireAuth, requireRole, canAccessStudent } = require('../auth');
 const bus = require('../busTracking');
 
 const router = express.Router();
@@ -23,6 +23,7 @@ router.get('/live/:routeId', requireAuth, (req, res) => {
 // transport subscription and return that route's live position in one
 // call, instead of requiring two round trips.
 router.get('/live-for-student/:studentId', requireAuth, requireRole('parent', 'admin', 'ai-admin', 'faculty'), (req, res) => {
+  if (!canAccessStudent(req.user, req.params.studentId)) return res.status(403).json({ ok: false, error: 'Not allowed' });
   const live = bus.liveForStudent(req.params.studentId);
   if (!live) return res.status(404).json({ ok: false, error: 'No active transport subscription for this student' });
   res.json({ ok: true, live });
