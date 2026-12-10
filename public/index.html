@@ -3159,10 +3159,28 @@
                 adm_whatsapp: renderAdmWhatsApp,
                 adm_leads: renderAdmLeads,
             };
-            if (map[currentPage]) map[currentPage](area);
-            else area.innerHTML = `<div class="page-title">${currentPage}</div>`;
+            // Error boundary: a failure on one page shows a retry card instead of a blank screen.
+            const showPageError = (err) => {
+                console.error('[page error]', currentPage, err);
+                const safe = String((err && err.message) || err || 'Unknown error').replace(/[<>&]/g, ' ');
+                area.innerHTML = `<div class="card" style="max-width:520px;margin:40px auto;text-align:center" role="alert">
+                    <div style="font-size:34px">⚠️</div>
+                    <div class="page-title" style="margin-top:8px">This page hit a problem</div>
+                    <p style="opacity:.75;margin:8px 0 16px">Your data is safe. Try again, or go back to the dashboard.</p>
+                    <p style="font-size:12px;opacity:.55">${safe}</p>
+                    <button class="btn btn-primary" onclick="renderPage()">Retry</button>
+                    <button class="btn" onclick="currentPage='dashboard';renderPage()">Dashboard</button></div>`;
+            };
+            try {
+                if (map[currentPage]) {
+                    const out = map[currentPage](area);
+                    if (out && typeof out.catch === 'function') out.catch(showPageError); // async renderers
+                } else area.innerHTML = `<div class="page-title">${currentPage}</div>`;
+            } catch (e) { showPageError(e); }
             setTimeout(initCharts, 50);
         }
+        // Last-resort net for errors thrown outside render (event handlers, timers, promises).
+        window.addEventListener('unhandledrejection', (ev) => { console.error('[unhandled promise]', ev.reason); });
 
         let chartInstances = [];
         function destroyCharts() { chartInstances.forEach(c => c.destroy()); chartInstances = []; }
