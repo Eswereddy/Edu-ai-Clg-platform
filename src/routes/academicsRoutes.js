@@ -41,7 +41,7 @@ router.put('/semesters/:id', requireAuth, requireRole('faculty', 'admin'), (req,
   }
 });
 
-router.delete('/semesters/:id', requireAuth, requireRole('faculty', 'admin'), (req, res) => {
+router.delete('/semesters/:id', requireAuth, requireRole('admin', 'ai-admin'), (req, res) => {
   try {
     academics.deleteSemester(req.params.id);
     audit.record(req.user.id, 'delete', 'semester', req.params.id);

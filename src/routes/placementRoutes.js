@@ -94,7 +94,10 @@ router.post('/alumni', requireAuth, (req, res) => {
 });
 
 router.get('/alumni', requireAuth, (req, res) => {
-  res.json({ ok: true, alumni: placements.listAlumni({ graduationYear: req.query.graduationYear, company: req.query.company }) });
+  const list = placements.listAlumni({ graduationYear: req.query.graduationYear, company: req.query.company });
+  // contact e-mails are for staff only; students/parents see the profile without them
+  const staff = ['admin', 'ai-admin', 'faculty'].includes(req.user.role);
+  res.json({ ok: true, alumni: staff ? list : list.map(({ email, ...rest }) => rest) });
 });
 
 module.exports = router;

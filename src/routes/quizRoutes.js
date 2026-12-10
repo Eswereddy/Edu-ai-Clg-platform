@@ -49,6 +49,12 @@ module.exports = function createQuizRouter({ apiKey, model }) {
   });
 
   router.post('/:id/publish', requireAuth, requireRole('faculty', 'admin'), (req, res) => {
+    const existing = quiz.getQuiz(req.params.id);
+    if (!existing) return res.status(404).json({ ok: false, error: 'Quiz not found' });
+    // faculty may only publish their own quizzes; admins may publish any
+    if (req.user.role === 'faculty' && existing.created_by && existing.created_by !== req.user.id) {
+      return res.status(403).json({ ok: false, error: 'You can only publish your own quizzes' });
+    }
     const q = quiz.publishQuiz(req.params.id, req.body?.published !== false);
     audit.record(req.user.id, 'publish', 'quiz', req.params.id, { published: q.is_published });
     res.json({ ok: true, quiz: q });
