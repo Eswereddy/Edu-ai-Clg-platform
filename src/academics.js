@@ -83,6 +83,12 @@ function createSemester({ name, classSection, startDate, endDate, createdBy }) {
   return getSemester(id);
 }
 
+// A closed semester is locked: marks, subjects and the semester itself can't change until an admin reopens it.
+function assertOpen(semesterId) {
+  const s = db.prepare('SELECT status, name FROM semesters WHERE id = ?').get(semesterId);
+  if (s && s.status === 'closed') throw Object.assign(new Error(`"${s.name}" is closed. An admin must reopen it (with a reason) before marks can change.`), { status: 423 });
+}
+
 function getSemester(id) {
   return db.prepare('SELECT * FROM semesters WHERE id = ?').get(id) || null;
 }
@@ -114,6 +120,7 @@ function updateSemester(id, { name, classSection, startDate, endDate, isActive }
 
 function deleteSemester(id) {
   if (!getSemester(id)) throw Object.assign(new Error('Semester not found'), { status: 404 });
+  assertOpen(id);
   // Cascades to semester_subjects and results via ON DELETE CASCADE.
   db.prepare('DELETE FROM semesters WHERE id = ?').run(id);
   return { deleted: true };
@@ -122,6 +129,7 @@ function deleteSemester(id) {
 // ------------------------------------------------------------- Subjects
 function addSubject(semesterId, { subjectName, subjectCode, credits, facultyId }) {
   if (!getSemester(semesterId)) throw Object.assign(new Error('Semester not found'), { status: 404 });
+  assertOpen(semesterId);
   if (!subjectName) throw Object.assign(new Error('subjectName is required'), { status: 400 });
   const id = uid();
   db.prepare(
@@ -141,6 +149,7 @@ function getSubject(id) {
 function updateSubject(id, { subjectName, subjectCode, credits, facultyId }) {
   const existing = getSubject(id);
   if (!existing) throw Object.assign(new Error('Subject not found'), { status: 404 });
+  assertOpen(existing.semester_id);
   db.prepare(
     `UPDATE semester_subjects SET
        subject_name = ?, subject_code = ?, credits = ?, faculty_id = ?
@@ -156,7 +165,9 @@ function updateSubject(id, { subjectName, subjectCode, credits, facultyId }) {
 }
 
 function deleteSubject(id) {
-  if (!getSubject(id)) throw Object.assign(new Error('Subject not found'), { status: 404 });
+  const subj = getSubject(id);
+  if (!subj) throw Object.assign(new Error('Subject not found'), { status: 404 });
+  assertOpen(subj.semester_id);
   // Cascades to results via ON DELETE CASCADE.
   db.prepare('DELETE FROM semester_subjects WHERE id = ?').run(id);
   return { deleted: true };
@@ -168,6 +179,7 @@ function upsertResult({ studentId, semesterId, subjectId, marksObtained, maxMark
   if (!subject || subject.semester_id !== semesterId) {
     throw Object.assign(new Error('Subject not found in this semester'), { status: 404 });
   }
+  assertOpen(semesterId);
   if (studentId == null || marksObtained == null) {
     throw Object.assign(new Error('studentId and marksObtained are required'), { status: 400 });
   }
@@ -211,8 +223,9 @@ function listResultsForStudentInSemester(studentId, semesterId) {
 }
 
 function deleteResult(id) {
-  const row = db.prepare('SELECT id FROM results WHERE id = ?').get(id);
+  const row = db.prepare('SELECT id, semester_id FROM results WHERE id = ?').get(id);
   if (!row) throw Object.assign(new Error('Result not found'), { status: 404 });
+  assertOpen(row.semester_id);
   db.prepare('DELETE FROM results WHERE id = ?').run(id);
   return { deleted: true };
 }

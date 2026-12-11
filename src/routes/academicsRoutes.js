@@ -145,6 +145,24 @@ router.get('/semesters/:id/results', requireAuth, requireRole('faculty', 'admin'
 });
 
 // ------------------------------------------------------------ Transcript
+// ---- Semester close-out (admin) ----
+const closeout = require('../semesterCloseout');
+const adminOnly = [requireAuth, requireRole('admin', 'ai-admin')];
+const wrap = (fn) => (req, res) => { try { fn(req, res); } catch (e) { res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : 'Something went wrong' }); } };
+router.get('/semesters/:id/closeout', ...adminOnly, wrap((req, res) => res.json({ ok: true, ...closeout.analyse(req.params.id) })));
+router.post('/semesters/:id/close', ...adminOnly, wrap((req, res) => {
+  const out = closeout.close(req.params.id, req.user.id, { force: req.body?.force === true });
+  audit.record(req.user.id, 'close', 'semester', req.params.id, { students: out.totals.students, force: req.body?.force === true });
+  for (const s of out.students) notify.send(s.studentId, { title: `${out.semester.name} results finalised`, body: `Your SGPA is ${s.sgpa ?? '—'}.`, type: 'semester_closed', meta: { semesterId: req.params.id } });
+  res.json({ ok: true, ...out });
+}));
+router.post('/semesters/:id/reopen', ...adminOnly, wrap((req, res) => {
+  const out = closeout.reopen(req.params.id, req.user.id, req.body?.reason);
+  audit.record(req.user.id, 'reopen', 'semester', req.params.id, { reason: String(req.body?.reason || '').slice(0, 200) });
+  res.json({ ok: true, ...out });
+}));
+router.get('/semesters/:id/summaries', ...adminOnly, wrap((req, res) => res.json({ ok: true, summaries: closeout.summaries(req.params.id) })));
+
 router.get('/transcript/me', requireAuth, requireRole('student'), (req, res) => {
   res.json({ ok: true, transcript: academics.transcriptFor(req.user.id) });
 });

@@ -249,3 +249,29 @@ test('faculty class assignments scope roster, attendance and marks', async () =>
   assert.equal((await api('DELETE', `/api/records/assignments/${as.json.id}`, { token: admin.token })).status, 200);
   assert.deepEqual(await rosterNames(), ['sc-a@t.t', 'sc-b@t.t']);
 });
+
+test('semester close-out: preview, lock, snapshot, reopen with reason', async () => {
+  const s1 = await signup('student', 'co1@t.t'); const s2 = await signup('student', 'co2@t.t');
+  const fac = await signup('student', 'cofac@t.t'); db.prepare("UPDATE users SET role='faculty' WHERE id=?").run(fac.id);
+  const f = (await api('POST', '/api/auth/login', { body: { email: 'cofac@t.t', password: 'pass1234' } })).json;
+  const sem = (await api('POST', '/api/academics/semesters', { token: admin.token, body: { name: 'Sem Z', classSection: 'ZZ' } })).json.semester;
+  const sub1 = (await api('POST', `/api/academics/semesters/${sem.id}/subjects`, { token: admin.token, body: { subjectName: 'Maths', credits: 4 } })).json.subject;
+  const sub2 = (await api('POST', `/api/academics/semesters/${sem.id}/subjects`, { token: admin.token, body: { subjectName: 'Physics', credits: 3 } })).json.subject;
+  const put = (sid, sub, m, tok = admin.token) => api('POST', '/api/academics/results', { token: tok, body: { studentId: sid, semesterId: sem.id, subjectId: sub.id, marksObtained: m, maxMarks: 100 } });
+  assert.equal((await put(s1.id, sub1, 90)).status, 201); assert.equal((await put(s1.id, sub2, 80)).status, 201);
+  assert.equal((await put(s2.id, sub1, 30)).status, 201); // F -> backlog, physics missing
+  assert.equal((await api('GET', `/api/academics/semesters/${sem.id}/closeout`, { token: f.token })).status, 403);
+  const pv = await api('GET', `/api/academics/semesters/${sem.id}/closeout`, { token: admin.token });
+  assert.equal(pv.json.totals.incomplete, 1); assert.equal(pv.json.totals.withBacklogs, 1);
+  assert.equal((await api('POST', `/api/academics/semesters/${sem.id}/close`, { token: admin.token, body: {} })).status, 409); // incomplete
+  const cl = await api('POST', `/api/academics/semesters/${sem.id}/close`, { token: admin.token, body: { force: true } });
+  assert.equal(cl.status, 200); assert.equal(cl.json.semester.status, 'closed');
+  assert.equal((await put(s1.id, sub1, 95)).status, 423); // locked
+  assert.equal((await put(s1.id, sub1, 95, f.token)).status, 423);
+  assert.equal((await api('POST', `/api/academics/semesters/${sem.id}/subjects`, { token: admin.token, body: { subjectName: 'X' } })).status, 423);
+  assert.equal((await api('GET', `/api/academics/semesters/${sem.id}/summaries`, { token: admin.token })).json.summaries.length, 2);
+  assert.equal((await api('POST', `/api/academics/semesters/${sem.id}/reopen`, { token: admin.token, body: { reason: 'short' } })).status, 400);
+  assert.equal((await api('POST', `/api/academics/semesters/${sem.id}/reopen`, { token: admin.token, body: { reason: 'Re-evaluation of Maths paper approved' } })).status, 200);
+  assert.equal((await put(s1.id, sub1, 95)).status, 201);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM semester_reopen_log WHERE semester_id=?').get(sem.id).n, 1);
+});
