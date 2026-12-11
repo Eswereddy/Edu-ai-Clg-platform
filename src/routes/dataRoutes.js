@@ -23,7 +23,7 @@ const bad = (res, msg, status = 400) => res.status(status).json({ ok: false, err
 router.get('/attendance/:studentId', requireAuth, (req, res) => {
   if (!canSeeStudent(req.user, req.params.studentId)) return res.status(403).json({ ok: false, error: 'Not authorized for this student' });
   const rows = db.prepare('SELECT * FROM attendance WHERE student_id = ? ORDER BY date DESC').all(req.params.studentId);
-  const present = rows.filter((r) => r.status === 'present').length;
+  const present = rows.filter((r) => r.status === 'present' || r.status === 'late').length;
   const pct = rows.length ? Math.round((present / rows.length) * 1000) / 10 : null;
   res.json({ ok: true, records: rows, attendancePercent: pct });
 });

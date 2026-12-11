@@ -3059,8 +3059,8 @@
             const map = {
                 dashboard: renderDashboard,
                 profile: renderStudentProfile,
-                marks: renderMarks,
-                attendance: renderAttendance,
+                marks: liveOr(renderMarks, 'marks'),
+                attendance: liveOr(renderAttendance, 'attendance'),
                 semesters: renderSemesters,
                 mid_exams: renderMidExams,
                 syllabus: renderSyllabus,
@@ -3072,7 +3072,7 @@
                 ai_study: renderAIStudy,
                 doubt_camera: renderDoubtCamera,
                 concept_map: renderConceptMap,
-                my_fees: renderStudentFees,
+                my_fees: liveOr(renderStudentFees, 'fees'),
                 ai_resume: renderResumeBuilder,
                 ai_roadmap_s: renderStudentRoadmap,
                 ai_interview_coach: renderAIInterviewCoach,
@@ -3110,8 +3110,8 @@
                 fac_messaging: renderFacMessaging,
                 fac_resource_library: renderFacResourceLibrary,
                 child_profile: renderChildProfile,
-                par_attendance: renderParAttendance,
-                par_marks: renderParMarks,
+                par_attendance: liveOr(renderParAttendance, 'attendance'),
+                par_marks: liveOr(renderParMarks, 'marks'),
                 fees: renderFees,
                 par_profile: renderParProfile,
                 ai_guidance: renderAIGuidance,
@@ -4283,6 +4283,83 @@ Keep it warm, confident and suitable for a LinkedIn-style profile. Return only t
             } catch (error) {
                 if (msg) msg.textContent = 'Translation is currently unavailable. ' + String(error?.message || '');
             }
+        }
+
+
+        // ---- Live college records (attendance / marks / fees) ---------------------------------
+        // Signed-in students and parents see the real numbers from the college database
+        // (/api/me/summary). The original sample-data pages remain as the offline/demo fallback.
+        function liveRole() {
+            const s = getBackendAuthSession();
+            if (!s || !s.token) return null;
+            return (s.user && s.user.role) || s.portal || null;
+        }
+        function liveOr(legacy, kind) {
+            return (el) => {
+                const r = liveRole();
+                if (r === 'student' || r === 'parent') return renderLive(el, kind, legacy);
+                return legacy(el);
+            };
+        }
+        const livePct = (n) => (n === null || n === undefined) ? '—' : n + '%';
+        const liveColor = (p) => p === null ? 'var(--text2)' : p < 65 ? 'var(--red)' : p < 75 ? 'var(--gold)' : 'var(--green)';
+        async function renderLive(el, kind, legacy) {
+            el.innerHTML = '<div class="page-title">Loading…</div><div class="card" style="opacity:.7">Fetching your college records…</div>';
+            try {
+                const q = window._liveChildId ? '?studentId=' + encodeURIComponent(window._liveChildId) : '';
+                const data = await backendFetch('/api/me/summary' + q);
+                if (data.children && data.children.length && !window._liveChildId) window._liveChildId = data.student.id;
+                const picker = (data.children && data.children.length > 1)
+                    ? `<div style="margin-bottom:0.8rem">Child: <select class="form-input" style="display:inline-block;width:auto" onchange="window._liveChildId=this.value;renderPage()">${data.children.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === data.student.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select></div>` : '';
+                const body = { attendance: liveAttendanceHtml, marks: liveMarksHtml, fees: liveFeesHtml }[kind](data);
+                el.innerHTML = picker + body;
+            } catch (e) {
+                el.innerHTML = `<div class="page-title">Couldn't load your records</div><div class="card" role="alert"><p style="opacity:.8">${escapeHtml(e.message || 'Network problem')}</p><button class="btn btn-primary" onclick="renderPage()">Retry</button> <button class="btn" onclick="(${legacy.name})(document.getElementById('contentArea'))">Show sample data</button></div>`;
+            }
+        }
+        function liveAttendanceHtml(d) {
+            const a = d.attendance;
+            const need = (x) => computeAttendanceNeeded(x.present, x.total, 0.75);
+            const status = { present: 'var(--green)', late: 'var(--gold)', absent: 'var(--red)' };
+            return `<div class="page-title">Attendance${d.student.name ? ' · ' + escapeHtml(d.student.name) : ''}</div>
+  <div class="stat-card" style="display:inline-block;padding:1rem 2rem;margin-bottom:1rem"><div class="stat-label">Overall Attendance</div><div class="stat-value" style="color:${liveColor(a.pct)}">${livePct(a.pct)}</div><div class="stat-change" style="color:var(--text2)">${a.present}/${a.total} classes (late counts as attended)</div></div>
+  ${a.total ? '' : '<div class="alert alert-info">No attendance has been recorded yet.</div>'}
+  <div class="card"><div class="card-title">Subject-wise Attendance</div>
+  ${a.subjects.map(x => `<div style="margin-bottom:0.85rem"><div style="display:flex;justify-content:space-between;margin-bottom:0.3rem"><span style="font-size:0.82rem;font-weight:500">${escapeHtml(x.subject)}</span><span style="font-size:0.82rem;color:${liveColor(x.pct)}">${x.present}/${x.total} (${x.pct}%)</span></div><div class="skill-bar-bg"><div class="skill-bar-fill" style="width:${Math.min(100, x.pct)}%;background:${liveColor(x.pct)}"></div></div></div>`).join('') || '<div style="color:var(--text2)">Nothing to show yet.</div>'}
+  </div>
+  <div class="card"><div class="card-title">Deficit Alert (target 75%)</div>
+  ${a.subjects.map(x => { const n = need(x); return n.met ? `<div class="alert alert-success" style="margin-bottom:0.5rem">${escapeHtml(x.subject)}: ✓ Above 75%</div>` : `<div class="alert alert-warn" style="margin-bottom:0.5rem">${escapeHtml(x.subject)}: attend the next <strong>${n.classesNeeded}</strong> class${n.classesNeeded === 1 ? '' : 'es'} in a row to reach 75%.</div>`; }).join('') || '<div style="color:var(--text2)">—</div>'}
+  </div>
+  <div class="card"><div class="card-title">Recent classes</div><div class="table-wrap"><table><tr><th>Date</th><th>Subject</th><th>Status</th></tr>
+  ${a.recent.map(r => `<tr><td>${escapeHtml(r.date)}</td><td>${escapeHtml(r.subject)}</td><td><span class="badge" style="background:${status[r.status]}22;color:${status[r.status]}">${escapeHtml(r.status)}</span></td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--text2)">No records yet.</td></tr>'}
+  </table></div></div>`;
+        }
+        function liveMarksHtml(d) {
+            const m = d.marks;
+            return `<div class="page-title">Marks & CGPA${d.student.name ? ' · ' + escapeHtml(d.student.name) : ''}</div>
+  <div class="grid3" style="margin-bottom:1rem">
+    <div class="stat-card"><div class="stat-label">CGPA</div><div class="stat-value" style="color:var(--cyan)">${m.cgpa ?? '—'}</div></div>
+    <div class="stat-card"><div class="stat-label">Latest SGPA</div><div class="stat-value" style="color:var(--gold)">${m.latestSgpa ?? '—'}</div><div class="stat-change" style="color:var(--text2)">${escapeHtml(m.latestSemester || '')}</div></div>
+    <div class="stat-card"><div class="stat-label">Exam entries</div><div class="stat-value">${m.exams.length}</div></div>
+  </div>
+  ${m.semesters.length || m.exams.length ? '' : '<div class="alert alert-info">No marks have been published yet.</div>'}
+  ${m.semesters.map(sem => `<div class="card"><div class="card-title">${escapeHtml(sem.name)} · SGPA ${sem.sgpa ?? '—'}</div><div class="table-wrap"><table><tr><th>Subject</th><th>Credits</th><th>Marks</th><th>Grade</th><th>Points</th></tr>
+  ${sem.subjects.map(x => `<tr><td>${escapeHtml(x.subjectName)}</td><td>${x.credits}</td><td>${x.marksObtained}/${x.maxMarks}</td><td><span class="badge ${String(x.gradeLetter).startsWith('A') || x.gradeLetter === 'O' ? 'badge-green' : 'badge-blue'}">${escapeHtml(x.gradeLetter)}</span></td><td>${x.gradePoint}</td></tr>`).join('')}</table></div></div>`).join('')}
+  ${m.exams.length ? `<div class="card"><div class="card-title">Exam & assessment marks</div><div class="table-wrap"><table><tr><th>Subject</th><th>Exam</th><th>Term</th><th>Marks</th><th>%</th></tr>
+  ${m.exams.map(x => `<tr><td>${escapeHtml(x.subject)}</td><td>${escapeHtml(x.examType)}</td><td>${escapeHtml(x.term || '—')}</td><td>${x.marks}/${x.maxMarks}</td><td>${x.pct}%</td></tr>`).join('')}</table></div></div>` : ''}`;
+        }
+        function liveFeesHtml(d) {
+            const f = d.fees;
+            const badge = { paid: 'badge-green', pending: 'badge-blue', overdue: 'badge-red' };
+            return `<div class="page-title">💰 Fee Records${d.student.name ? ' · ' + escapeHtml(d.student.name) : ''}</div>
+  <div class="grid3" style="margin-bottom:1rem">
+    <div class="stat-card"><div class="stat-label">Total Paid</div><div class="stat-value" style="color:var(--green)">₹${f.totalPaid.toLocaleString()}</div></div>
+    <div class="stat-card"><div class="stat-label">Pending Due</div><div class="stat-value" style="color:var(--red)">₹${f.totalDue.toLocaleString()}</div></div>
+    <div class="stat-card"><div class="stat-label">Records</div><div class="stat-value">${f.records.length}</div></div>
+  </div>
+  <div class="card"><div class="table-wrap"><table><tr><th>Due date</th><th>Amount</th><th>Status</th><th>Paid on</th></tr>
+  ${f.records.map(r => `<tr><td>${escapeHtml(r.dueDate || '—')}</td><td>₹${r.amount.toLocaleString()}</td><td><span class="badge ${badge[r.status] || 'badge-blue'}">${escapeHtml(r.status)}</span></td><td>${escapeHtml((r.paidAt || '—').slice(0, 10))}</td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--text2)">No fee records yet.</td></tr>'}
+  </table></div></div>`;
         }
 
         function renderMarks(el) {
