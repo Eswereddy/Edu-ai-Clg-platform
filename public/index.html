@@ -4338,6 +4338,15 @@ Keep it warm, confident and suitable for a LinkedIn-style profile. Return only t
   ${a.recent.map(r => `<tr><td>${escapeHtml(r.date)}</td><td>${escapeHtml(r.subject)}</td><td><span class="badge" style="background:${status[r.status]}22;color:${status[r.status]}">${escapeHtml(r.status)}</span></td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--text2)">No records yet.</td></tr>'}
   </table></div></div>`;
         }
+        async function docDownload(kind, studentId) {
+            const session = getBackendAuthSession();
+            try {
+                const r = await fetch(`${getBackendBaseUrl()}/api/documents/${kind}.pdf${studentId ? '?studentId=' + encodeURIComponent(studentId) : ''}`, { headers: { Authorization: `Bearer ${session?.token || ''}` } });
+                if (!r.ok) { let m = 'Could not generate the document'; try { m = (await r.json()).error || m; } catch (e) { } alert(m); return; }
+                const code = r.headers.get('X-Verification-Code');
+                const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = `${kind}-${code || ''}.pdf`; a.click();
+            } catch (e) { alert('Network error — please try again.'); }
+        }
         function liveMarksHtml(d) {
             const m = d.marks;
             return `<div class="page-title">Marks & CGPA${d.student.name ? ' · ' + escapeHtml(d.student.name) : ''}</div>
@@ -4346,6 +4355,7 @@ Keep it warm, confident and suitable for a LinkedIn-style profile. Return only t
     <div class="stat-card"><div class="stat-label">Latest SGPA</div><div class="stat-value" style="color:var(--gold)">${m.latestSgpa ?? '—'}</div><div class="stat-change" style="color:var(--text2)">${escapeHtml(m.latestSemester || '')}</div></div>
     <div class="stat-card"><div class="stat-label">Exam entries</div><div class="stat-value">${m.exams.length}</div></div>
   </div>
+  <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-bottom:1rem"><button class="btn btn-primary btn-sm" onclick="docDownload('report-card','${escapeHtml(d.student.id || '')}')">⬇ Report card (PDF)</button><button class="btn btn-sm" onclick="docDownload('hall-ticket','${escapeHtml(d.student.id || '')}')">🎫 Hall ticket (PDF)</button></div>
   ${m.semesters.length || m.exams.length ? '' : '<div class="alert alert-info">No marks have been published yet.</div>'}
   ${m.semesters.map(sem => `<div class="card"><div class="card-title">${escapeHtml(sem.name)} · SGPA ${sem.sgpa ?? '—'}</div><div class="table-wrap"><table><tr><th>Subject</th><th>Credits</th><th>Marks</th><th>Grade</th><th>Points</th></tr>
   ${sem.subjects.map(x => `<tr><td>${escapeHtml(x.subjectName)}</td><td>${x.credits}</td><td>${x.marksObtained}/${x.maxMarks}</td><td><span class="badge ${String(x.gradeLetter).startsWith('A') || x.gradeLetter === 'O' ? 'badge-green' : 'badge-blue'}">${escapeHtml(x.gradeLetter)}</span></td><td>${x.gradePoint}</td></tr>`).join('')}</table></div></div>`).join('')}
