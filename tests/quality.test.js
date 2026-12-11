@@ -203,3 +203,27 @@ test('bulk onboarding: preview, import, set-password link, roster details', asyn
   const par = db.prepare("SELECT linked_student_id FROM users WHERE email='asha.p@c.edu'").get();
   assert.equal(par.linked_student_id, asha.userId);
 });
+
+test('report card and hall ticket PDFs come from real data and verify by code', async () => {
+  const s = await signup('student', 'doc1@t.t');
+  const other = await signup('student', 'doc2@t.t');
+  await api('POST', '/api/records/attendance', { token: admin.token, body: { subject: 'Maths', date: '2026-03-01', records: [{ studentId: s.id, status: 'present' }] } });
+  await api('POST', '/api/records/grades', { token: admin.token, body: { subject: 'Maths', examType: 'mid', maxMarks: 50, records: [{ studentId: s.id, marks: 44 }] } });
+  const raw = (p, token) => fetch(base + p, { headers: { Authorization: 'Bearer ' + token } });
+  const rc = await raw('/api/documents/report-card.pdf', s.token);
+  assert.equal(rc.status, 200);
+  assert.equal(rc.headers.get('content-type'), 'application/pdf');
+  const buf = Buffer.from(await rc.arrayBuffer());
+  assert.equal(buf.slice(0, 4).toString(), '%PDF');
+  const code = rc.headers.get('x-verification-code');
+  const v = await api('GET', `/api/documents/verify/${code}`);
+  assert.equal(v.status, 200); assert.equal(v.json.type, 'report_card');
+  assert.equal((await api('GET', '/api/documents/verify/NOPE000000')).status, 404);
+  assert.equal((await raw(`/api/documents/report-card.pdf?studentId=${s.id}`, parent.token)).status, 403);
+  assert.equal((await raw('/api/documents/hall-ticket.pdf', s.token)).status, 404); // no seat yet
+  db.prepare("INSERT INTO exams (id, title, subject, class_section, exam_date, start_time, end_time) VALUES ('ex1','Mid-1','Maths','A','2999-01-01','10:00','12:00')").run();
+  db.prepare("INSERT INTO exam_seats (id, exam_id, room_name, seat_no, student_id, class_section) VALUES ('seat1','ex1','R1',7,?, 'A')").run(s.id);
+  const ht = await raw('/api/documents/hall-ticket.pdf', s.token);
+  assert.equal(ht.status, 200);
+  assert.equal(Buffer.from(await ht.arrayBuffer()).slice(0, 4).toString(), '%PDF');
+});

@@ -422,6 +422,7 @@ app.use('/api/academics', academicsRoutes);
 app.use('/api/leave', leaveRoutes);
 app.use('/api/records', require('./routes/recordsRoutes'));
 app.use('/api/onboarding', require('./routes/onboardingRoutes'));
+app.use('/api/documents', require('./routes/documentsRoutes'));
 app.use('/api/fees', feeReceiptRoutes); // adds /:id/receipt.pdf alongside the existing /api/fees routes in dataRoutes.js
 app.use('/api/certificates', certificateRoutes);
 app.use('/api/admissions', admissionRoutes);
