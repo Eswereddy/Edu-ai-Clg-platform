@@ -107,6 +107,25 @@ router.get('/referral', (req, res) => {
 });
 
 // Download everything stored about me (portable JSON).
+// Real attendance, marks (SGPA/CGPA) and fees for a student. Students see themselves; a parent sees a linked
+// child (?studentId=, or automatically when they have exactly one); staff can pass any ?studentId.
+router.get('/summary', (req, res) => {
+  const { canAccessStudent } = require('../auth');
+  const summary = require('../studentSummary');
+  let id = req.query.studentId ? String(req.query.studentId) : null;
+  let children;
+  if (req.user.role === 'student') id = req.user.id;
+  else if (req.user.role === 'parent') {
+    children = require('../parentChildren').resolveChildrenIds(req.user).map((cid) => db.prepare('SELECT id, name FROM users WHERE id=?').get(cid)).filter(Boolean);
+    if (!id && children.length) id = children[0].id;
+  }
+  if (!id) return res.status(400).json({ ok: false, error: 'studentId is required' });
+  if (!canAccessStudent(req.user, id)) return res.status(403).json({ ok: false, error: 'Not authorized for this student' });
+  const data = summary.summaryFor(id);
+  if (!data) return res.status(404).json({ ok: false, error: 'Student not found' });
+  res.json({ ok: true, ...data, children });
+});
+
 router.get('/export', (req, res) => {
   const out = rights.exportUser(req.user.id);
   if (!out) return res.status(404).json({ ok: false, error: 'Account not found' });

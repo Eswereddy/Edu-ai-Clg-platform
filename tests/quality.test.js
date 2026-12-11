@@ -98,3 +98,60 @@ test('payslip tax breakdown and faculty profile PII are not open to others', asy
   const s = await api('GET', `/api/search?q=a`, { token: stu.token });
   assert.equal(s.status, 200);
 });
+
+test('GET /api/me/summary returns real, consistent attendance/marks/fees and respects access', async () => {
+  const s1 = await signup('student', 'sum1@t.t');
+  const s2 = await signup('student', 'sum2@t.t');
+  const par = await signup('parent', 'sump@t.t');
+  for (const [d, st] of [['2026-01-01', 'present'], ['2026-01-02', 'late'], ['2026-01-03', 'absent'], ['2026-01-04', 'present']]) {
+    await api('POST', '/api/attendance', { token: admin.token, body: { studentId: s1.id, subject: 'Math', date: d, status: st } });
+  }
+  await api('POST', '/api/grades', { token: admin.token, body: { studentId: s1.id, subject: 'Math', examType: 'mid', marks: 40, maxMarks: 50 } });
+  await api('POST', '/api/fees', { token: admin.token, body: { studentId: s1.id, amount: 1000, dueDate: '2020-01-01' } });
+  const r = await api('GET', '/api/me/summary', { token: s1.token });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.attendance.pct, 75);            // present + late count as attended
+  assert.equal(r.json.attendance.subjects[0].subject, 'Math');
+  assert.equal(r.json.marks.exams[0].pct, 80);
+  assert.equal(r.json.fees.totalDue, 1000);
+  assert.equal(r.json.fees.records[0].status, 'overdue');
+  // another student's data is not reachable; an unlinked parent cannot read it either
+  assert.equal((await api('GET', `/api/me/summary?studentId=${s1.id}`, { token: s2.token })).json.student.id, s2.id);
+  assert.equal((await api('GET', `/api/me/summary?studentId=${s1.id}`, { token: par.token })).status, 403);
+  assert.equal((await api('GET', `/api/me/summary?studentId=${s1.id}`, { token: admin.token })).status, 200);
+  // the older endpoint agrees with the summary
+  assert.equal((await api('GET', `/api/attendance/${s1.id}`, { token: s1.token })).json.attendancePercent, 75);
+});
+
+test('bulk attendance and marks upsert (no duplicates), validate input, and feed /api/me/summary', async () => {
+  const s = await signup('student', 'bulk1@t.t');
+  const s2 = await signup('student', 'bulk2@t.t');
+  const body = { subject: 'Physics', date: '2026-02-02', records: [{ studentId: s.id, status: 'present' }, { studentId: s2.id, status: 'absent' }] };
+  const a1 = await api('POST', '/api/records/attendance', { token: admin.token, body });
+  assert.deepEqual([a1.json.created, a1.json.updated], [2, 0]);
+  body.records[1].status = 'late';
+  const a2 = await api('POST', '/api/records/attendance', { token: admin.token, body });
+  assert.deepEqual([a2.json.created, a2.json.updated], [0, 2]);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM attendance WHERE subject='Physics' AND date='2026-02-02'").get().n, 2);
+  assert.equal((await api('POST', '/api/records/attendance', { token: admin.token, body: { ...body, records: [{ studentId: 'nope', status: 'present' }] } })).status, 404);
+  assert.equal((await api('POST', '/api/records/attendance', { token: admin.token, body: { ...body, date: '2999-01-01' } })).status, 400);
+  assert.equal((await api('POST', '/api/records/attendance', { token: s.token, body })).status, 403);
+  const g = { subject: 'Physics', examType: 'unit1', maxMarks: 20, term: 'T1', records: [{ studentId: s.id, marks: 18 }, { studentId: s2.id, marks: 25 }] };
+  assert.equal((await api('POST', '/api/records/grades', { token: admin.token, body: g })).status, 400); // 25 > 20
+  g.records[1].marks = 12;
+  assert.equal((await api('POST', '/api/records/grades', { token: admin.token, body: g })).json.created, 2);
+  g.records[0].marks = 19;
+  assert.equal((await api('POST', '/api/records/grades', { token: admin.token, body: g })).json.updated, 2);
+  const sum = await api('GET', '/api/me/summary', { token: s.token });
+  assert.equal(sum.json.marks.exams[0].marks, 19);
+  assert.equal(sum.json.attendance.pct, 100);
+  const ro = await api('GET', '/api/records/roster?q=bulk', { token: admin.token });
+  assert.equal(ro.json.students.length, 2);
+  assert.equal((await api('GET', '/api/records/roster', { token: s.token })).status, 403);
+  // fee ledger
+  const fee = await api('POST', '/api/fees', { token: admin.token, body: { studentId: s.id, amount: 700, dueDate: '2030-05-05' } });
+  const led = await api('GET', '/api/records/fees?q=bulk1', { token: admin.token });
+  assert.equal(led.json.fees.length, 1);
+  assert.equal((await api('POST', `/api/fees/${fee.json.id}/pay`, { token: admin.token })).status, 200);
+  assert.equal((await api('POST', `/api/fees/${fee.json.id}/pay`, { token: admin.token })).status, 409);
+});

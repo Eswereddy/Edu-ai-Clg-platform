@@ -23,7 +23,7 @@ const bad = (res, msg, status = 400) => res.status(status).json({ ok: false, err
 router.get('/attendance/:studentId', requireAuth, (req, res) => {
   if (!canSeeStudent(req.user, req.params.studentId)) return res.status(403).json({ ok: false, error: 'Not authorized for this student' });
   const rows = db.prepare('SELECT * FROM attendance WHERE student_id = ? ORDER BY date DESC').all(req.params.studentId);
-  const present = rows.filter((r) => r.status === 'present').length;
+  const present = rows.filter((r) => r.status === 'present' || r.status === 'late').length;
   const pct = rows.length ? Math.round((present / rows.length) * 1000) / 10 : null;
   res.json({ ok: true, records: rows, attendancePercent: pct });
 });
@@ -36,6 +36,11 @@ router.post('/attendance', requireAuth, requireRole('faculty', 'admin'), (req, r
   if (!ATTENDANCE_STATUSES.has(status)) return bad(res, 'status must be present, absent, or late');
   if (!isDate(date)) return bad(res, 'date must be a valid YYYY-MM-DD date');
   if (!studentExists(studentId)) return bad(res, 'No student account with that studentId', 404);
+  const dup = db.prepare('SELECT id FROM attendance WHERE student_id=? AND subject=? AND date=? LIMIT 1').get(studentId, subject, String(date).slice(0, 10));
+  if (dup) {
+    db.prepare('UPDATE attendance SET status=?, marked_by=? WHERE id=?').run(status, req.user.id, dup.id);
+    return res.json({ ok: true, id: dup.id, updated: true });
+  }
   const id = uid();
   db.prepare('INSERT INTO attendance (id, student_id, subject, date, status, marked_by) VALUES (?, ?, ?, ?, ?, ?)').run(
     id, studentId, subject, date, status, req.user.id
@@ -89,6 +94,7 @@ router.post('/fees', requireAuth, requireRole('admin'), (req, res) => {
 router.post('/fees/:id/pay', requireAuth, requireRole('admin', 'ai-admin'), (req, res) => {
   const fee = db.prepare('SELECT * FROM fees WHERE id = ?').get(req.params.id);
   if (!fee) return res.status(404).json({ ok: false, error: 'Fee record not found' });
+  if (fee.status === 'paid') return res.status(409).json({ ok: false, error: 'This fee is already paid' });
   db.prepare("UPDATE fees SET status = 'paid', paid_at = datetime('now') WHERE id = ?").run(req.params.id);
   res.json({ ok: true });
 });
