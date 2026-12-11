@@ -4377,6 +4377,37 @@ Keep it warm, confident and suitable for a LinkedIn-style profile. Return only t
             el.innerHTML = '<div class="page-title">Sign in required</div><div class="alert alert-info">Sign in with your college account to enter real records.</div>';
             return true;
         }
+
+        // CSV helper: reads "email,value" rows and fills the review table (nothing is saved until staff press Save).
+        function liveCsvFill(file, selector, msgId, kind) {
+            const msg = document.getElementById(msgId);
+            if (!file) return;
+            if (file.size > 500000) { msg.textContent = 'File too large (max 500 KB).'; return; }
+            const rd = new FileReader();
+            rd.onload = () => {
+                const roster = window._liveRoster || [];
+                const byEmail = new Map(roster.map(r => [String(r.email).toLowerCase(), r.id]));
+                const inputs = new Map([...document.querySelectorAll(selector)].map(i => [i.dataset.sid, i]));
+                let ok = 0; const skipped = [];
+                String(rd.result).split(/\r?\n/).forEach((line, n) => {
+                    const [em, val] = line.split(',').map(x => (x || '').trim().replace(/^"|"$/g, ''));
+                    if (!em || /^email$/i.test(em)) return;
+                    const id = byEmail.get(em.toLowerCase()); const inp = id && inputs.get(id);
+                    if (!inp) { skipped.push(em); return; }
+                    if (kind === 'att') {
+                        const v = String(val).toLowerCase();
+                        if (!['present', 'absent', 'late'].includes(v)) { skipped.push(em + ' (status "' + val + '")'); return; }
+                        inp.value = v;
+                    } else {
+                        if (val === '' || isNaN(Number(val))) { skipped.push(em + ' (marks "' + val + '")'); return; }
+                        inp.value = Number(val);
+                    }
+                    ok++;
+                });
+                msg.textContent = `Filled ${ok} row(s) — review, then press Save.` + (skipped.length ? ` Skipped ${skipped.length}: ${skipped.slice(0, 4).join(', ')}${skipped.length > 4 ? '…' : ''}` : '');
+            };
+            rd.readAsText(file);
+        }
         async function renderLiveAttendance(el) {
             if (liveNeedLogin(el)) return;
             el.innerHTML = '<div class="page-title">Loading roster…</div>';
@@ -4384,11 +4415,11 @@ Keep it warm, confident and suitable for a LinkedIn-style profile. Return only t
                 const roster = await liveRoster();
                 window._liveAttRoster = roster;
                 el.innerHTML = `<div class="page-title">🟢 Mark Attendance (saved to the college database)</div>
-  <div class="page-sub">What you save here is what students, parents and the WhatsApp bot see. Saving again for the same subject and date updates it.</div>
+  <div class="page-sub">What you save here is what students, parents and the WhatsApp bot see. CSV format: <code>email,status</code> (present/absent/late). Saving again for the same subject and date updates it.</div>
   <div class="card"><div class="form-row">
     <div class="form-group"><div class="form-label">Subject</div><input class="form-input" id="laSubject" placeholder="e.g. Data Structures" maxlength="120" /></div>
     <div class="form-group"><div class="form-label">Date</div><input type="date" class="form-input" id="laDate" value="${todayISO()}" max="${todayISO()}" onchange="liveAttLoad()" /></div></div>
-    <div style="display:flex;gap:0.4rem;margin:0.5rem 0"><button class="btn btn-sm" onclick="liveAttAll('present')">✓ All present</button><button class="btn btn-sm" onclick="liveAttLoad()">↻ Load saved</button><button class="btn btn-primary btn-sm" onclick="liveAttSave()">Save attendance</button><span id="laMsg" style="font-size:0.78rem;color:var(--text2);align-self:center"></span></div>
+    <div style="display:flex;gap:0.4rem;margin:0.5rem 0"><button class="btn btn-sm" onclick="liveAttAll('present')">✓ All present</button><button class="btn btn-sm" onclick="liveAttLoad()">↻ Load saved</button><button class="btn btn-primary btn-sm" onclick="liveAttSave()">Save attendance</button><label class="btn btn-sm" style="cursor:pointer">⬆ Upload CSV<input type="file" accept=".csv,text/csv" style="display:none" onchange="liveCsvFill(this.files[0],'.la-sel','laMsg','att');this.value=''" /></label><span id="laMsg" style="font-size:0.78rem;color:var(--text2);align-self:center"></span></div>
     ${roster.length ? `<div class="table-wrap"><table><tr><th>Student</th><th>Status</th></tr>${roster.map(r => `<tr><td>${escapeHtml(r.name)}<div style="font-size:0.68rem;color:var(--text3)">${escapeHtml(r.email)}</div></td><td><select class="form-input form-select la-sel" data-sid="${escapeHtml(r.id)}" style="width:130px"><option value="present">Present</option><option value="absent">Absent</option><option value="late">Late</option></select></td></tr>`).join('')}</table></div>` : '<div class="alert alert-info">No student accounts yet. Students appear here after they register.</div>'}
   </div>`;
             } catch (e) { el.innerHTML = `<div class="page-title">Couldn't load</div><div class="alert alert-danger" role="alert">${escapeHtml(e.message)}</div><button class="btn btn-primary" onclick="window._liveRoster=null;renderPage()">Retry</button>`; }
@@ -4420,13 +4451,13 @@ Keep it warm, confident and suitable for a LinkedIn-style profile. Return only t
             try {
                 const roster = await liveRoster();
                 el.innerHTML = `<div class="page-title">🟢 Enter Marks (saved to the college database)</div>
-  <div class="page-sub">Students and parents see these marks immediately. Saving again for the same subject, exam and term updates them.</div>
+  <div class="page-sub">Students and parents see these marks immediately. CSV format: <code>email,marks</code>. Saving again for the same subject, exam and term updates them.</div>
   <div class="card"><div class="form-row">
     <div class="form-group"><div class="form-label">Subject</div><input class="form-input" id="lmSubject" maxlength="120" /></div>
     <div class="form-group"><div class="form-label">Exam</div><input class="form-input" id="lmExam" placeholder="e.g. Mid-1, Unit test" maxlength="60" /></div></div>
     <div class="form-row"><div class="form-group"><div class="form-label">Term (optional)</div><input class="form-input" id="lmTerm" maxlength="60" /></div>
     <div class="form-group"><div class="form-label">Max marks</div><input type="number" class="form-input" id="lmMax" value="50" min="1" max="1000" /></div></div>
-    <div style="display:flex;gap:0.4rem;margin:0.5rem 0"><button class="btn btn-primary btn-sm" onclick="liveMarksSave()">Save marks</button><span id="lmMsg" style="font-size:0.78rem;color:var(--text2);align-self:center"></span></div>
+    <div style="display:flex;gap:0.4rem;margin:0.5rem 0"><button class="btn btn-primary btn-sm" onclick="liveMarksSave()">Save marks</button><label class="btn btn-sm" style="cursor:pointer">⬆ Upload CSV<input type="file" accept=".csv,text/csv" style="display:none" onchange="liveCsvFill(this.files[0],'.lm-in','lmMsg','marks');this.value=''" /></label><span id="lmMsg" style="font-size:0.78rem;color:var(--text2);align-self:center"></span></div>
     ${roster.length ? `<div class="table-wrap"><table><tr><th>Student</th><th>Marks</th></tr>${roster.map(r => `<tr><td>${escapeHtml(r.name)}<div style="font-size:0.68rem;color:var(--text3)">${escapeHtml(r.email)}</div></td><td><input type="number" step="0.5" min="0" class="form-input lm-in" data-sid="${escapeHtml(r.id)}" style="width:110px" placeholder="—" /></td></tr>`).join('')}</table></div>` : '<div class="alert alert-info">No student accounts yet.</div>'}
   </div>`;
             } catch (e) { el.innerHTML = `<div class="page-title">Couldn't load</div><div class="alert alert-danger" role="alert">${escapeHtml(e.message)}</div><button class="btn btn-primary" onclick="window._liveRoster=null;renderPage()">Retry</button>`; }
