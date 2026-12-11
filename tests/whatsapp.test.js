@@ -29,8 +29,8 @@ async function api(method, p, { token, body, headers, raw } = {}) {
   return { status: res.status, json, text };
 }
 async function signup(role, email, extra = {}) {
-  await api('POST', '/api/auth/register', { body: { name: email.split('@')[0], email, password: 'pass123', role, ...extra } });
-  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass123' } });
+  await api('POST', '/api/auth/register', { body: { name: email.split('@')[0], email, password: 'pass1234', role, ...extra } });
+  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass1234' } });
   return { token: l.json.token, id: l.json.user.id };
 }
 function signed(body) { return { 'X-Hub-Signature-256': 'sha256=' + crypto.createHmac('sha256', 'app-secret').update(body).digest('hex') }; }

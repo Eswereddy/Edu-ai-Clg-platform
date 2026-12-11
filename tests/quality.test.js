@@ -20,8 +20,8 @@ async function api(method, p, { token, body } = {}) {
   return { status: res.status, json };
 }
 async function signup(role, email, extra = {}) {
-  await api('POST', '/api/auth/register', { body: { name: email.split('@')[0], email, password: 'pass123', role, ...extra } });
-  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass123' } });
+  await api('POST', '/api/auth/register', { body: { name: email.split('@')[0], email, password: 'pass1234', role, ...extra } });
+  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass1234' } });
   return { token: l.json.token, id: l.json.user.id };
 }
 
@@ -41,9 +41,9 @@ test('parent cannot read an unlinked student via attendance tools, bus or librar
 });
 
 test('semester delete is admin-only', async () => {
-  await api('POST', '/api/auth/register', { body: { name: 'qf', email: 'qf@t.t', password: 'pass123', role: 'student' } });
+  await api('POST', '/api/auth/register', { body: { name: 'qf', email: 'qf@t.t', password: 'pass1234', role: 'student' } });
   db.prepare("UPDATE users SET role='faculty' WHERE email='qf@t.t'").run();
-  const l = await api('POST', '/api/auth/login', { body: { email: 'qf@t.t', password: 'pass123' } });
+  const l = await api('POST', '/api/auth/login', { body: { email: 'qf@t.t', password: 'pass1234' } });
   const fac = { token: l.json.token };
   const r = await api('DELETE', '/api/academics/semesters/nope', { token: fac.token });
   assert.equal(r.status, 403);
@@ -154,4 +154,23 @@ test('bulk attendance and marks upsert (no duplicates), validate input, and feed
   assert.equal(led.json.fees.length, 1);
   assert.equal((await api('POST', `/api/fees/${fee.json.id}/pay`, { token: admin.token })).status, 200);
   assert.equal((await api('POST', `/api/fees/${fee.json.id}/pay`, { token: admin.token })).status, 409);
+});
+
+test('password policy, account lockout and placement status transitions', async () => {
+  const weak = await api('POST', '/api/auth/register', { body: { name: 'W', email: 'weak@t.t', password: 'abcdefgh', role: 'student' } });
+  assert.equal(weak.status, 400);
+  assert.equal((await api('POST', '/api/auth/register', { body: { name: 'W', email: 'weak@t.t', password: 'short1', role: 'student' } })).status, 400);
+  const u = await signup('student', 'lock@t.t');
+  for (let i = 0; i < 15; i++) db.prepare("INSERT INTO login_audit (id, email_attempted, method, success) VALUES (?, 'lock@t.t', 'password', 0)").run('lk' + i);
+  const locked = await api('POST', '/api/auth/login', { body: { email: 'lock@t.t', password: 'pass1234' } });
+  assert.equal(locked.status, 429);
+  db.prepare("DELETE FROM login_audit WHERE email_attempted='lock@t.t'").run();
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'lock@t.t', password: 'pass1234' } })).status, 200);
+  const pl = require('../src/placements');
+  const job = pl.postJob({ title: 'Dev', company: 'Acme', postedBy: admin.id });
+  const app = pl.applyToJob({ jobId: job.id, studentId: u.id });
+  assert.throws(() => pl.updateApplicationStatus(app.id, 'selected'), /Cannot move/);
+  pl.updateApplicationStatus(app.id, 'shortlisted');
+  pl.updateApplicationStatus(app.id, 'selected');
+  assert.throws(() => pl.updateApplicationStatus(app.id, 'rejected'), /Cannot move/);
 });

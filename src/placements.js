@@ -99,6 +99,10 @@ function updateApplicationStatus(id, status) {
   }
   const row = db.prepare('SELECT * FROM job_applications WHERE id = ?').get(id);
   if (!row) throw Object.assign(new Error('Application not found'), { status: 404 });
+  const allowed = { applied: ['shortlisted', 'rejected'], shortlisted: ['selected', 'rejected'], selected: [], rejected: [] };
+  if (row.status !== status && !(allowed[row.status] || []).includes(status)) {
+    throw Object.assign(new Error(`Cannot move an application from ${row.status} to ${status}`), { status: 409 });
+  }
   db.prepare(`UPDATE job_applications SET status = ?, updated_at = datetime('now') WHERE id = ?`).run(status, id);
   return db.prepare('SELECT * FROM job_applications WHERE id = ?').get(id);
 }

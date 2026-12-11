@@ -39,8 +39,8 @@ async function api(method, p, { token, body } = {}) {
   return { status: res.status, json: await res.json().catch(() => ({})) };
 }
 async function signup(role, email) {
-  await api('POST', '/api/auth/register', { body: { name: email.split('@')[0], email, password: 'pass123', role } });
-  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass123' } });
+  await api('POST', '/api/auth/register', { body: { name: email.split('@')[0], email, password: 'pass1234', role } });
+  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass1234' } });
   return { token: l.json.token, id: l.json.user?.id };
 }
 
@@ -130,7 +130,7 @@ test('data export returns my data (decrypted, no secrets) and admin erasure anon
   assert.equal(row.name, 'Deleted user');
   assert.ok(row.email.endsWith('@erased.invalid'));
   assert.equal(db.prepare('SELECT COUNT(*) c FROM user_space WHERE user_id=?').get(stu.id).c, 0);
-  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'leaver@ent.t', password: 'pass123' } })).status, 401);
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'leaver@ent.t', password: 'pass1234' } })).status, 401);
 });
 
 function memoryStorage() {

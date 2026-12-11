@@ -108,7 +108,7 @@ async function registerUser({ name, email, password, role, linkedStudentId, invi
 
   if (!name || !cleanEmail || !password) throw httpError('name, email, and password are required', 400);
   if (!EMAIL_RE.test(cleanEmail)) throw httpError('Please enter a valid email address', 400);
-  if (String(password).length < 6) throw httpError('Password must be at least 6 characters', 400);
+  if (String(password).length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) throw httpError('Password must be at least 8 characters and include a letter and a number', 400);
   if (String(password).length > 200) throw httpError('Password is too long', 400);
 
   const { role: cleanRole, invite } = resolveRegistrationRole({ email: cleanEmail, requestedRole: role, inviteCode, actor });
@@ -151,6 +151,12 @@ function logLoginAttempt({ userId, emailAttempted, method, success }) {
 async function loginUser({ email, password }) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  // Account-level lockout (survives restarts, spans IPs): too many recent failures for this email.
+  const maxFail = Number(process.env.ACCOUNT_LOCK_FAILURES || 15);
+  const recent = db.prepare(
+    "SELECT COUNT(*) c FROM login_audit WHERE email_attempted = ? AND method = 'password' AND success = 0 AND created_at > datetime('now', '-15 minutes')"
+  ).get(cleanEmail);
+  if (recent && recent.c >= maxFail) throw httpError('Too many failed attempts for this account — please wait 15 minutes or reset your password.', 429);
   const ok = await bcrypt.compare(String(password || '').slice(0, 200), user ? user.password_hash : DUMMY_HASH);
   if (!user || !ok) {
     logLoginAttempt({ userId: user ? user.id : null, emailAttempted: cleanEmail, method: 'password', success: false });
