@@ -52,8 +52,8 @@ async function api(method, urlPath, { token, body } = {}) {
 }
 
 async function registerAndLogin(role, email) {
-  await api('POST', '/api/auth/register', { body: { name: role, email, password: 'pass123', role, inviteCode: 'test-staff-code' } });
-  const { json } = await api('POST', '/api/auth/login', { body: { email, password: 'pass123' } });
+  await api('POST', '/api/auth/register', { body: { name: role, email, password: 'pass1234', role, inviteCode: 'test-staff-code' } });
+  const { json } = await api('POST', '/api/auth/login', { body: { email, password: 'pass1234' } });
   return json.token;
 }
 

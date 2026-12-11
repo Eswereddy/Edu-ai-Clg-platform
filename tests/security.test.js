@@ -42,14 +42,14 @@ async function api(method, urlPath, { token, body } = {}) {
   return { status: res.status, json: await res.json().catch(() => ({})) };
 }
 async function signup(role, email, extra = {}) {
-  const r = await api('POST', '/api/auth/register', { body: { name: role, email, password: 'pass123', role, ...extra } });
-  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass123' } });
+  const r = await api('POST', '/api/auth/register', { body: { name: role, email, password: 'pass1234', role, ...extra } });
+  const l = await api('POST', '/api/auth/login', { body: { email, password: 'pass1234' } });
   return { reg: r, token: l.json.token, id: l.json.user?.id };
 }
 
 test('anonymous visitors cannot self-register as staff', async () => {
   for (const role of ['admin', 'ai-admin', 'faculty']) {
-    const r = await api('POST', '/api/auth/register', { body: { name: 'x', email: `${role}@evil.t`, password: 'pass123', role } });
+    const r = await api('POST', '/api/auth/register', { body: { name: 'x', email: `${role}@evil.t`, password: 'pass1234', role } });
     assert.equal(r.status, 403, `${role} must be refused`);
   }
 });
@@ -57,7 +57,7 @@ test('anonymous visitors cannot self-register as staff', async () => {
 test('staff can register with the invite code, an invite, or ADMIN_EMAILS', async () => {
   const byCode = await signup('faculty', 'code@t.t', { inviteCode: 'sec-code' });
   assert.equal(byCode.reg.json.user.role, 'faculty');
-  const wrong = await api('POST', '/api/auth/register', { body: { name: 'x', email: 'w@t.t', password: 'pass123', role: 'faculty', inviteCode: 'nope' } });
+  const wrong = await api('POST', '/api/auth/register', { body: { name: 'x', email: 'w@t.t', password: 'pass1234', role: 'faculty', inviteCode: 'nope' } });
   assert.equal(wrong.status, 403);
 
   const boot = await signup('admin', 'boot@admin.t');
@@ -68,7 +68,7 @@ test('staff can register with the invite code, an invite, or ADMIN_EMAILS', asyn
   const invited = await signup('ai-admin', 'invited@t.t');
   assert.equal(invited.reg.json.user.role, 'ai-admin');
   // invite is single-use
-  const again = await api('POST', '/api/auth/register', { body: { name: 'x', email: 'invited@t.t', password: 'pass123', role: 'ai-admin' } });
+  const again = await api('POST', '/api/auth/register', { body: { name: 'x', email: 'invited@t.t', password: 'pass1234', role: 'ai-admin' } });
   assert.notEqual(again.status, 201);
 
   // a plain student cannot manage invites
@@ -123,7 +123,7 @@ test('parent access requires an approved link; self-declared child id is not tru
 
 test('students cannot mark their own fee paid; invalid academic data is rejected', async () => {
   const admin = await signup('admin', 'boot@admin.t').then((r) => (r.token ? r : null));
-  const adminTok = admin?.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass123' } })).json.token;
+  const adminTok = admin?.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass1234' } })).json.token;
   const stu = await signup('student', 'payer@t.t');
   const fee = await api('POST', '/api/fees', { token: adminTok, body: { studentId: stu.id, amount: 5000 } });
   assert.equal(fee.status, 201);
@@ -178,7 +178,7 @@ test('security headers and gzip are enabled; malformed JSON returns clean JSON e
 
 test('college state: staff write with version locking, students only see public data and their own row', async () => {
   const admin = await signup('admin', 'boot@admin.t');
-  const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass123' } })).json.token;
+  const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass1234' } })).json.token;
   const stu = await signup('student', 'me@college.t');
   const doc = {
     holidays: [{ name: 'Diwali', date: '2026-11-08' }],
@@ -239,7 +239,7 @@ test('personal space: per-user storage, validation, streak and login history', a
 
 test('clinic visits are admin-only and persist in the database', async () => {
   const admin = await signup('admin', 'boot@admin.t');
-  const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass123' } })).json.token;
+  const adminToken = admin.token || (await api('POST', '/api/auth/login', { body: { email: 'boot@admin.t', password: 'pass1234' } })).json.token;
   const stu = await signup('student', 'clinic-stu@t.t');
 
   assert.equal((await api('GET', '/api/admin/clinic')).status, 401);
