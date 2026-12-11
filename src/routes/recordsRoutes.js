@@ -28,7 +28,12 @@ const tx = (fn) => { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); 
 
 router.get('/roster', ...staff, wrap((req, res) => {
   const q = `%${String(req.query.q || '').trim().toLowerCase()}%`;
-  const rows = db.prepare("SELECT id, name, email FROM users WHERE role='student' AND (lower(name) LIKE ? OR lower(email) LIKE ?) ORDER BY name LIMIT 1000").all(q, q);
+  const where = ["u.role='student'", '(lower(u.name) LIKE ? OR lower(u.email) LIKE ? OR lower(COALESCE(e.roll_no, \'\')) LIKE ?)']; const args = [q, q, q];
+  if (req.query.department) { where.push('e.department = ?'); args.push(String(req.query.department)); }
+  if (req.query.year) { where.push('e.year = ?'); args.push(Number(req.query.year)); }
+  if (req.query.section) { where.push('e.section = ?'); args.push(String(req.query.section)); }
+  const rows = db.prepare(`SELECT u.id, u.name, u.email, e.roll_no AS rollNo, e.department, e.year, e.section
+    FROM users u LEFT JOIN student_enrollment e ON e.user_id = u.id WHERE ${where.join(' AND ')} ORDER BY COALESCE(e.roll_no, u.name), u.name LIMIT 1000`).all(...args);
   res.json({ ok: true, students: rows });
 }));
 
