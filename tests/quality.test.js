@@ -174,3 +174,32 @@ test('password policy, account lockout and placement status transitions', async 
   pl.updateApplicationStatus(app.id, 'selected');
   assert.throws(() => pl.updateApplicationStatus(app.id, 'rejected'), /Cannot move/);
 });
+
+test('bulk onboarding: preview, import, set-password link, roster details', async () => {
+  const rows = [
+    { name: 'Asha Rao', email: 'asha@c.edu', role: 'student', rollNo: 'R001', department: 'CSE', year: 2, section: 'A', parentEmail: 'asha.p@c.edu' },
+    { name: 'Dr. Ravi', email: 'ravi@c.edu', role: 'faculty', employeeId: 'F1', department: 'CSE' },
+    { name: 'Dup', email: 'asha@c.edu', role: 'student' },
+    { name: 'Bad', email: 'nope', role: 'student', year: 9 },
+  ];
+  assert.equal((await api('POST', '/api/onboarding/preview', { token: stu.token, body: { rows } })).status, 403);
+  const pv = await api('POST', '/api/onboarding/preview', { token: admin.token, body: { rows } });
+  assert.deepEqual([pv.json.valid, pv.json.invalid], [2, 2]);
+  const im = await api('POST', '/api/onboarding/import', { token: admin.token, body: { rows } });
+  assert.deepEqual([im.json.created, im.json.failed], [2, 2]);
+  const asha = im.json.results[0];
+  assert.ok(asha.setupLink.includes('?setup=') && asha.parent.setupLink);
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'asha@c.edu', password: 'anything1' } })).status, 401);
+  const token = asha.setupLink.split('?setup=')[1];
+  assert.equal((await api('POST', '/api/onboarding/accept', { body: { token, password: 'weak' } })).status, 400);
+  const ok = await api('POST', '/api/onboarding/accept', { body: { token, password: 'Welcome123' } });
+  assert.equal(ok.status, 200); assert.equal(ok.json.user.role, 'student'); assert.ok(ok.json.token);
+  assert.equal((await api('POST', '/api/onboarding/accept', { body: { token, password: 'Welcome123' } })).status, 400); // single use
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'asha@c.edu', password: 'Welcome123' } })).status, 200);
+  const re = await api('POST', '/api/onboarding/import', { token: admin.token, body: { rows: [rows[0]] } });
+  assert.equal(re.json.failed, 1); // already exists
+  const ro = await api('GET', '/api/records/roster?department=CSE&year=2&section=A', { token: admin.token });
+  assert.equal(ro.json.students.length, 1); assert.equal(ro.json.students[0].rollNo, 'R001');
+  const par = db.prepare("SELECT linked_student_id FROM users WHERE email='asha.p@c.edu'").get();
+  assert.equal(par.linked_student_id, asha.userId);
+});

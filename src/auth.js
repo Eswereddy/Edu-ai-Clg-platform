@@ -296,5 +296,5 @@ function canAccessStudent(user, studentId) {
 
 module.exports = {
   registerUser, loginUser, findOrCreateOAuthUser, attachUserIfPresent, requireAuth, requireRole, uid,
-  canAccessStudent, createInvite, listInvites, deleteInvite, resolveRegistrationRole,
+  canAccessStudent, createInvite, listInvites, deleteInvite, resolveRegistrationRole, issueToken,
 };
