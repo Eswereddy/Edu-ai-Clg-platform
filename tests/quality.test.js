@@ -227,3 +227,25 @@ test('report card and hall ticket PDFs come from real data and verify by code', 
   assert.equal(ht.status, 200);
   assert.equal(Buffer.from(await ht.arrayBuffer()).slice(0, 4).toString(), '%PDF');
 });
+
+test('faculty class assignments scope roster, attendance and marks', async () => {
+  const fac = await signup('student', 'scopefac@t.t');
+  db.prepare("UPDATE users SET role='faculty' WHERE id=?").run(fac.id);
+  const f = await (async () => (await api('POST', '/api/auth/login', { body: { email: 'scopefac@t.t', password: 'pass1234' } })).json)();
+  const mk = async (email, dept, sec) => { const u = await signup('student', email); db.prepare('INSERT INTO student_enrollment (user_id, department, year, section) VALUES (?,?,?,?)').run(u.id, dept, 2, sec); return u; };
+  const a = await mk('sc-a@t.t', 'CSE', 'A'); const b = await mk('sc-b@t.t', 'ECE', 'B');
+  const rosterNames = async () => (await api('GET', '/api/records/roster?q=sc-', { token: f.token })).json.students.map((s) => s.email).sort();
+  assert.deepEqual(await rosterNames(), ['sc-a@t.t', 'sc-b@t.t']); // no assignments yet: unrestricted
+  assert.equal((await api('POST', '/api/records/assignments', { token: f.token, body: { facultyId: fac.id, department: 'CSE' } })).status, 403);
+  const as = await api('POST', '/api/records/assignments', { token: admin.token, body: { facultyId: fac.id, department: 'CSE', year: 2, section: 'A' } });
+  assert.equal(as.status, 201);
+  assert.equal((await api('POST', '/api/records/assignments', { token: admin.token, body: { facultyId: fac.id, department: 'CSE', year: 2, section: 'A' } })).status, 409);
+  assert.deepEqual(await rosterNames(), ['sc-a@t.t']);
+  const att = (id) => api('POST', '/api/records/attendance', { token: f.token, body: { subject: 'DS', date: '2026-03-02', records: [{ studentId: id, status: 'present' }] } });
+  assert.equal((await att(a.id)).status, 200);
+  assert.equal((await att(b.id)).status, 403);
+  assert.equal((await api('POST', '/api/records/grades', { token: f.token, body: { subject: 'DS', examType: 'u1', maxMarks: 10, records: [{ studentId: b.id, marks: 5 }] } })).status, 403);
+  assert.equal((await api('GET', '/api/records/assignments', { token: f.token })).json.assignments.length, 1);
+  assert.equal((await api('DELETE', `/api/records/assignments/${as.json.id}`, { token: admin.token })).status, 200);
+  assert.deepEqual(await rosterNames(), ['sc-a@t.t', 'sc-b@t.t']);
+});

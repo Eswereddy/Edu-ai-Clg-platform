@@ -24,6 +24,32 @@ const studentIds = (rows) => {
   const missing = ids.filter((i) => !found.includes(i));
   if (missing.length) throw v.bad(`Unknown student id: ${missing[0]}`, 404);
 };
+// Faculty teaching assignments narrow what a faculty member can see and change.
+// A faculty member with NO assignments yet is unrestricted (so nothing breaks before an admin sets them up);
+// admins are never restricted. Empty year/section on an assignment means "all".
+function scopeFor(user) {
+  if (user.role !== 'faculty') return null;
+  const rows = db.prepare('SELECT department, year, section FROM class_assignments WHERE faculty_id = ?').all(user.id);
+  return rows.length ? rows : null;
+}
+function scopeSql(scope, alias = 'e') {
+  if (!scope) return { sql: '', args: [] };
+  const parts = []; const args = [];
+  for (const a of scope) {
+    let p = `${alias}.department = ?`; args.push(a.department);
+    if (a.year != null) { p += ` AND ${alias}.year = ?`; args.push(a.year); }
+    if (a.section) { p += ` AND ${alias}.section = ?`; args.push(a.section); }
+    parts.push(`(${p})`);
+  }
+  return { sql: ` AND (${parts.join(' OR ')})`, args };
+}
+function requireInScope(user, ids) {
+  const scope = scopeFor(user); if (!scope) return;
+  const sc = scopeSql(scope);
+  const ok = new Set(db.prepare(`SELECT e.user_id FROM student_enrollment e WHERE e.user_id IN (${ids.map(() => '?').join(',')})${sc.sql}`).all(...ids, ...sc.args).map((r) => r.user_id));
+  const out = ids.find((i) => !ok.has(i));
+  if (out) throw v.bad('One or more students are outside your assigned classes', 403);
+}
 const tx = (fn) => { db.exec('BEGIN'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
 
 router.get('/roster', ...staff, wrap((req, res) => {
@@ -32,8 +58,9 @@ router.get('/roster', ...staff, wrap((req, res) => {
   if (req.query.department) { where.push('e.department = ?'); args.push(String(req.query.department)); }
   if (req.query.year) { where.push('e.year = ?'); args.push(Number(req.query.year)); }
   if (req.query.section) { where.push('e.section = ?'); args.push(String(req.query.section)); }
+  const sc = scopeSql(scopeFor(req.user)); args.push(...sc.args);
   const rows = db.prepare(`SELECT u.id, u.name, u.email, e.roll_no AS rollNo, e.department, e.year, e.section
-    FROM users u LEFT JOIN student_enrollment e ON e.user_id = u.id WHERE ${where.join(' AND ')} ORDER BY COALESCE(e.roll_no, u.name), u.name LIMIT 1000`).all(...args);
+    FROM users u LEFT JOIN student_enrollment e ON e.user_id = u.id WHERE ${where.join(' AND ')}${sc.sql} ORDER BY COALESCE(e.roll_no, u.name), u.name LIMIT 1000`).all(...args);
   res.json({ ok: true, students: rows });
 }));
 
@@ -41,7 +68,10 @@ router.get('/roster', ...staff, wrap((req, res) => {
 router.get('/attendance', ...staff, wrap((req, res) => {
   const subject = v.text(req.query.subject, 'subject', { max: 120, required: true });
   const date = v.isoDate(req.query.date, 'date');
-  const rows = db.prepare('SELECT student_id AS studentId, status FROM attendance WHERE subject=? AND date=?').all(subject, date);
+  const sc = scopeSql(scopeFor(req.user));
+  const rows = sc.sql
+    ? db.prepare(`SELECT a.student_id AS studentId, a.status FROM attendance a JOIN student_enrollment e ON e.user_id = a.student_id WHERE a.subject=? AND a.date=?${sc.sql}`).all(subject, date, ...sc.args)
+    : db.prepare('SELECT student_id AS studentId, status FROM attendance WHERE subject=? AND date=?').all(subject, date);
   res.json({ ok: true, records: rows });
 }));
 
@@ -51,6 +81,7 @@ router.post('/attendance', ...staff, wrap((req, res) => {
   if (date > new Date(Date.now() + 86400000).toISOString().slice(0, 10)) throw v.bad('Attendance cannot be marked for a future date');
   const records = req.body?.records;
   studentIds(records);
+  requireInScope(req.user, records.map((r) => r.studentId));
   for (const r of records) v.oneOf(r.status, 'status', STATUSES);
   const find = db.prepare('SELECT id FROM attendance WHERE student_id=? AND subject=? AND date=? ORDER BY created_at LIMIT 1');
   const upd = db.prepare('UPDATE attendance SET status=?, marked_by=? WHERE id=?');
@@ -74,6 +105,7 @@ router.post('/grades', ...staff, wrap((req, res) => {
   const maxMarks = v.num(req.body?.maxMarks, 'maxMarks', { min: 1, max: 1000 });
   const records = req.body?.records;
   studentIds(records);
+  requireInScope(req.user, records.map((r) => r.studentId));
   for (const r of records) v.num(r.marks, 'marks', { min: 0, max: maxMarks });
   const find = db.prepare('SELECT id FROM grades WHERE student_id=? AND subject=? AND exam_type=? AND IFNULL(term,\'\')=IFNULL(?,\'\') LIMIT 1');
   const upd = db.prepare('UPDATE grades SET marks=?, max_marks=? WHERE id=?');
@@ -100,6 +132,37 @@ router.get('/fees', ...adminOnly, wrap((req, res) => {
   if (status) rows = rows.filter((f) => f.status === status);
   const sum = (l) => l.reduce((a, f) => a + f.amount, 0);
   res.json({ ok: true, fees: rows, totals: { due: sum(rows.filter((f) => f.status !== 'paid')), paid: sum(rows.filter((f) => f.status === 'paid')) } });
+}));
+
+// ---- Class assignments (admin sets who teaches what; faculty can read their own) ----
+router.get('/assignments', ...staff, wrap((req, res) => {
+  const mine = req.user.role === 'faculty';
+  const rows = db.prepare(`SELECT c.id, c.faculty_id AS facultyId, u.name AS facultyName, c.department, c.year, c.section, c.subject
+    FROM class_assignments c JOIN users u ON u.id = c.faculty_id ${mine ? 'WHERE c.faculty_id = ?' : ''} ORDER BY u.name, c.department, c.year, c.section`).all(...(mine ? [req.user.id] : []));
+  const faculty = mine ? [] : db.prepare("SELECT id, name, email FROM users WHERE role='faculty' ORDER BY name").all();
+  const unassigned = faculty.filter((f) => !rows.some((r) => r.facultyId === f.id)).map((f) => f.id);
+  res.json({ ok: true, assignments: rows, faculty, unassignedFacultyIds: unassigned });
+}));
+router.post('/assignments', ...adminOnly, wrap((req, res) => {
+  const facultyId = v.text(req.body?.facultyId, 'facultyId', { max: 80, required: true });
+  const f = db.prepare("SELECT id FROM users WHERE id=? AND role='faculty'").get(facultyId);
+  if (!f) throw v.bad('Faculty member not found', 404);
+  const department = v.text(req.body?.department, 'department', { max: 60, required: true });
+  const year = req.body?.year === '' || req.body?.year == null ? null : v.num(req.body.year, 'year', { min: 1, max: 6 });
+  const section = v.text(req.body?.section, 'section', { max: 20 }) || null;
+  const subject = v.text(req.body?.subject, 'subject', { max: 120 }) || null;
+  const dup = db.prepare('SELECT 1 FROM class_assignments WHERE faculty_id=? AND department=? AND IFNULL(year,0)=IFNULL(?,0) AND IFNULL(section,\'\')=IFNULL(?,\'\') AND IFNULL(subject,\'\')=IFNULL(?,\'\')').get(facultyId, department, year, section, subject);
+  if (dup) throw Object.assign(v.bad('This assignment already exists'), { status: 409 });
+  const id = uid();
+  db.prepare('INSERT INTO class_assignments (id, faculty_id, department, year, section, subject, created_by) VALUES (?,?,?,?,?,?,?)').run(id, facultyId, department, year, section, subject, req.user.id);
+  audit.record(req.user.id, 'assign-class', 'class_assignments', id, { facultyId, department, year, section });
+  res.status(201).json({ ok: true, id });
+}));
+router.delete('/assignments/:id', ...adminOnly, wrap((req, res) => {
+  const r = db.prepare('DELETE FROM class_assignments WHERE id=?').run(req.params.id);
+  if (!r.changes) throw v.bad('Assignment not found', 404);
+  audit.record(req.user.id, 'unassign-class', 'class_assignments', req.params.id);
+  res.json({ ok: true });
 }));
 
 module.exports = router;
