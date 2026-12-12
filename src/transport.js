@@ -43,7 +43,12 @@ function uid() {
 }
 
 function addRoute({ routeName, vehicleNumber, driverName, driverPhone, capacity }) {
-  if (!routeName) throw Object.assign(new Error('routeName is required'), { status: 400 });
+  if (!routeName || !String(routeName).trim()) throw Object.assign(new Error('routeName is required'), { status: 400 });
+  routeName = String(routeName).trim();
+  if (routeName.length > 80) throw Object.assign(new Error('routeName is too long (max 80)'), { status: 400 });
+  if (db.prepare('SELECT 1 FROM transport_routes WHERE lower(route_name) = lower(?)').get(routeName)) throw Object.assign(new Error('A route with this name already exists'), { status: 409 });
+  if (capacity != null && capacity !== '' && !(Number.isInteger(Number(capacity)) && Number(capacity) >= 1 && Number(capacity) <= 200)) throw Object.assign(new Error('capacity must be a whole number from 1 to 200'), { status: 400 });
+  if (driverPhone && !/^[+\d][\d\s-]{6,17}$/.test(String(driverPhone))) throw Object.assign(new Error('driverPhone looks invalid'), { status: 400 });
   const id = uid();
   db.prepare(
     'INSERT INTO transport_routes (id, route_name, vehicle_number, driver_name, driver_phone, capacity) VALUES (?,?,?,?,?,?)'
@@ -58,7 +63,9 @@ function listRoutes() {
 function addStop({ routeId, stopName, stopOrder, pickupTime }) {
   const route = db.prepare('SELECT * FROM transport_routes WHERE id = ?').get(routeId);
   if (!route) throw Object.assign(new Error('Route not found'), { status: 404 });
-  if (!stopName) throw Object.assign(new Error('stopName is required'), { status: 400 });
+  if (!stopName || !String(stopName).trim() || String(stopName).length > 80) throw Object.assign(new Error('stopName is required (max 80 characters)'), { status: 400 });
+  if (stopOrder != null && stopOrder !== '' && !(Number.isInteger(Number(stopOrder)) && Number(stopOrder) >= 0 && Number(stopOrder) <= 200)) throw Object.assign(new Error('stopOrder must be a whole number from 0 to 200'), { status: 400 });
+  if (pickupTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(pickupTime))) throw Object.assign(new Error('pickupTime must be HH:MM (24-hour)'), { status: 400 });
   const id = uid();
   db.prepare('INSERT INTO transport_stops (id, route_id, stop_name, stop_order, pickup_time) VALUES (?,?,?,?,?)')
     .run(id, routeId, stopName, stopOrder != null ? Number(stopOrder) : 0, pickupTime || null);
@@ -76,6 +83,7 @@ function activeSubscriptionForStudent(studentId) {
 function subscribe({ studentId, routeId, stopId }) {
   const route = db.prepare('SELECT * FROM transport_routes WHERE id = ?').get(routeId);
   if (!route) throw Object.assign(new Error('Route not found'), { status: 404 });
+  if (stopId && !db.prepare('SELECT 1 FROM transport_stops WHERE id = ? AND route_id = ?').get(stopId, routeId)) throw Object.assign(new Error('That stop does not belong to this route'), { status: 400 });
   if (activeSubscriptionForStudent(studentId)) {
     throw Object.assign(new Error('Student already has an active transport subscription'), { status: 409 });
   }
