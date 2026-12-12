@@ -306,3 +306,14 @@ test('password change and forgot-password are safe', async () => {
   assert.equal(ok.status, 200);
   assert.equal((await api('POST', '/api/auth/login', { body: { email: 'pw@t.t', password: 'Another123' } })).status, 200);
 });
+
+test('monitoring: metrics are admin-only and count requests', async () => {
+  await api('GET', '/api/health');
+  assert.equal((await api('GET', '/api/admin/system/metrics', { token: stu.token })).status, 403);
+  const r = await api('GET', '/api/admin/system/metrics', { token: admin.token });
+  assert.equal(r.status, 200);
+  assert.ok(r.json.metrics.requests.requests > 0 && r.json.metrics.requests.p95ms >= 0);
+  assert.ok(typeof r.json.metrics.memoryMB.rss === 'number');
+  const mon = require('../src/monitor');
+  assert.equal(mon.check(), null); // healthy: no alert
+});
