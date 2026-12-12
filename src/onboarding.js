@@ -104,6 +104,14 @@ async function acceptSetup(token, password) {
   return { token: auth.issueToken ? auth.issueToken(user) : null, user: { id: user.id, name: user.name, email: user.email, role: user.role } };
 }
 
+// Self-service reset: one-hour token, replaces any unused ones.
+function resetToken(userId) {
+  db.prepare("UPDATE onboarding_tokens SET used_at = datetime('now') WHERE user_id = ? AND used_at IS NULL").run(userId);
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO onboarding_tokens (token_hash, user_id, expires_at, created_by) VALUES (?, ?, ?, ?)').run(sha(token), userId, Date.now() + 60 * 60 * 1000, 'self-reset');
+  return token;
+}
+
 function resend(userId, actorId) {
   const u = db.prepare('SELECT id, role FROM users WHERE id = ?').get(userId);
   if (!u) throw bad('User not found', 404);
@@ -112,4 +120,4 @@ function resend(userId, actorId) {
   return newToken(userId, actorId);
 }
 
-module.exports = { check, importRows, acceptSetup, resend, link, baseOf, MAX_ROWS };
+module.exports = { check, importRows, acceptSetup, resetToken, resend, link, baseOf, MAX_ROWS };
