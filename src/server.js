@@ -539,7 +539,8 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
   maxAge: '1h',
   etag: true,
   setHeaders: (res, filePath) => {
-    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+    // HTML/JS/CSS are revalidated on every load (cheap 304 via ETag) so a redeploy never mixes old scripts with new pages.
+    if (/\.(html|js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
   },
 }));
 app.get('/', (req, res) => {
