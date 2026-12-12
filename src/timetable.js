@@ -29,12 +29,33 @@ function uid() {
   return crypto.randomUUID();
 }
 
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const bad = (m, s = 400) => Object.assign(new Error(m), { status: s });
+function checkTimes(startTime, endTime) {
+  if (startTime != null && startTime !== '' && !HHMM.test(String(startTime))) throw bad('startTime must be HH:MM (24-hour)');
+  if (endTime != null && endTime !== '' && !HHMM.test(String(endTime))) throw bad('endTime must be HH:MM (24-hour)');
+  if (startTime && endTime && String(endTime) <= String(startTime)) throw bad('endTime must be after startTime');
+}
+function checkFaculty(facultyId) {
+  if (facultyId && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'faculty'").get(facultyId)) throw bad('facultyId must be a faculty member', 404);
+}
+function roomClash(room, day, period, ignoreId) {
+  if (!room) return;
+  const c = db.prepare('SELECT class_section FROM timetable_slots WHERE room = ? AND day_of_week = ? AND period_no = ? AND id != ?').get(room, day, period, ignoreId || '');
+  if (c) throw bad(`Room ${room} is already used by section ${c.class_section} at that time`, 409);
+}
+
 function createSlot({ classSection, dayOfWeek, periodNo, startTime, endTime, subject, facultyId, room, createdBy }) {
   if (!classSection || dayOfWeek == null || periodNo == null || !subject) {
     const err = new Error('classSection, dayOfWeek, periodNo, subject are required');
     err.status = 400;
     throw err;
   }
+  if (String(classSection).length > 60 || String(subject).length > 120 || (room && String(room).length > 40)) throw bad('classSection, subject or room is too long');
+  const per = Number(periodNo);
+  if (!Number.isInteger(per) || per < 1 || per > 20) throw bad('periodNo must be a whole number from 1 to 20');
+  checkTimes(startTime, endTime);
+  checkFaculty(facultyId);
   const day = Number(dayOfWeek);
   if (!Number.isInteger(day) || day < 0 || day > 6) {
     const err = new Error('dayOfWeek must be an integer 0 (Sun) - 6 (Sat)');
@@ -52,6 +73,9 @@ function createSlot({ classSection, dayOfWeek, periodNo, startTime, endTime, sub
       throw err;
     }
   }
+  const sec = db.prepare('SELECT subject FROM timetable_slots WHERE class_section = ? AND day_of_week = ? AND period_no = ?').get(classSection, day, per);
+  if (sec) throw bad(`Section ${classSection} already has ${sec.subject} at ${DAY_NAMES[day]} period ${per}`, 409);
+  roomClash(room, day, per);
   const id = uid();
   db.prepare(
     `INSERT INTO timetable_slots (id, class_section, day_of_week, period_no, start_time, end_time, subject, faculty_id, room, created_by)
@@ -71,6 +95,14 @@ function updateSlot(id, patch) {
     err.status = 404;
     throw err;
   }
+  checkTimes(patch.startTime !== undefined ? patch.startTime : existing.start_time, patch.endTime !== undefined ? patch.endTime : existing.end_time);
+  if (Object.prototype.hasOwnProperty.call(patch, 'subject') && (!String(patch.subject || '').trim() || String(patch.subject).length > 120)) throw bad('subject is required (max 120 characters)');
+  if (patch.facultyId) {
+    checkFaculty(patch.facultyId);
+    const c = db.prepare('SELECT class_section FROM timetable_slots WHERE faculty_id = ? AND day_of_week = ? AND period_no = ? AND id != ?').get(patch.facultyId, existing.day_of_week, existing.period_no, id);
+    if (c) throw bad(`Faculty already scheduled at that time (section ${c.class_section})`, 409);
+  }
+  if (patch.room) roomClash(patch.room, existing.day_of_week, existing.period_no, id);
   const fields = ['startTime:start_time', 'endTime:end_time', 'subject:subject', 'facultyId:faculty_id', 'room:room'];
   const sets = [];
   const params = [];

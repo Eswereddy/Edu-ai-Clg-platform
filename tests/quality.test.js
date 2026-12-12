@@ -331,3 +331,28 @@ test('faculty CSV reports are limited to their assigned classes', async () => {
   const mine = await csv();
   assert.ok(mine.includes(a.id) && !mine.includes(b.id));
 });
+
+test('timetable and transport validate input and block clashes', async () => {
+  const fac = await signup('student', 'ttfac@t.t'); db.prepare("UPDATE users SET role='faculty' WHERE id=?").run(fac.id);
+  const slot = (b) => api('POST', '/api/timetable', { token: admin.token, body: { classSection: 'CSE-TT', dayOfWeek: 1, periodNo: 1, subject: 'DS', ...b } });
+  assert.equal((await slot({ periodNo: 99 })).status, 400);
+  assert.equal((await slot({ startTime: '25:00' })).status, 400);
+  assert.equal((await slot({ startTime: '11:00', endTime: '10:00' })).status, 400);
+  assert.equal((await slot({ facultyId: stu.id })).status, 404);
+  assert.equal((await slot({ startTime: '09:00', endTime: '10:00', room: 'R9', facultyId: fac.id })).status, 201);
+  assert.equal((await slot({})).status, 409); // same section/day/period
+  assert.equal((await slot({ classSection: 'ECE-TT', room: 'R9' })).status, 409); // room clash
+  assert.equal((await slot({ classSection: 'ECE-TT', facultyId: fac.id })).status, 409); // faculty clash
+  const rt = (b) => api('POST', '/api/transport/routes', { token: admin.token, body: b });
+  assert.equal((await rt({ routeName: 'Route-X', capacity: 0 })).status, 400);
+  assert.equal((await rt({ routeName: 'Route-X', driverPhone: 'abc' })).status, 400);
+  const r1 = await rt({ routeName: 'Route-X', capacity: 30 }); assert.equal(r1.status, 201);
+  assert.equal((await rt({ routeName: 'route-x' })).status, 409);
+  const stop = (b) => api('POST', `/api/transport/routes/${r1.json.route.id}/stops`, { token: admin.token, body: b });
+  assert.equal((await stop({ stopName: 'Main Gate', pickupTime: '7:5' })).status, 400);
+  assert.equal((await stop({ stopName: 'Main Gate', stopOrder: -1 })).status, 400);
+  assert.equal((await stop({ stopName: 'Main Gate', stopOrder: 1, pickupTime: '07:30' })).status, 201);
+  const r2 = await rt({ routeName: 'Route-Y' });
+  const otherStop = (await api('POST', `/api/transport/routes/${r2.json.route.id}/stops`, { token: admin.token, body: { stopName: 'Y1' } })).json.stop;
+  assert.equal((await api('POST', '/api/transport/subscribe', { token: stu.token, body: { routeId: r1.json.route.id, stopId: otherStop.id } })).status, 400);
+});
