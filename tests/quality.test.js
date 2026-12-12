@@ -317,3 +317,17 @@ test('monitoring: metrics are admin-only and count requests', async () => {
   const mon = require('../src/monitor');
   assert.equal(mon.check(), null); // healthy: no alert
 });
+
+test('faculty CSV reports are limited to their assigned classes', async () => {
+  const fac = await signup('student', 'csvfac@t.t'); db.prepare("UPDATE users SET role='faculty' WHERE id=?").run(fac.id);
+  const f = (await api('POST', '/api/auth/login', { body: { email: 'csvfac@t.t', password: 'pass1234' } })).json;
+  const mk = async (email, dept) => { const u = await signup('student', email); db.prepare('INSERT INTO student_enrollment (user_id, department, year, section) VALUES (?,?,?,?)').run(u.id, dept, 1, 'A'); return u; };
+  const a = await mk('csv-a@t.t', 'MECH'); const b = await mk('csv-b@t.t', 'CIVIL');
+  for (const u of [a, b]) await api('POST', '/api/records/attendance', { token: admin.token, body: { subject: 'CsvScope', date: '2026-03-04', records: [{ studentId: u.id, status: 'present' }] } });
+  const csv = async () => await (await fetch(base + '/api/reports/attendance.csv', { headers: { Authorization: 'Bearer ' + f.token } })).text();
+  const all = await csv();
+  assert.ok(all.includes(a.id) && all.includes(b.id)); // unassigned faculty: unrestricted
+  await api('POST', '/api/records/assignments', { token: admin.token, body: { facultyId: fac.id, department: 'MECH' } });
+  const mine = await csv();
+  assert.ok(mine.includes(a.id) && !mine.includes(b.id));
+});
