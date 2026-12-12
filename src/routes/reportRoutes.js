@@ -4,6 +4,7 @@
 const express = require('express');
 const { db } = require('../db');
 const { requireAuth, requireRole } = require('../auth');
+const { scopeFor, scopeSql } = require('../classScope');
 
 const router = express.Router();
 
@@ -29,13 +30,21 @@ function sendCsv(res, filename, rows) {
   res.send(toCsv(rows));
 }
 
+// Faculty with class assignments only export rows for students in their classes; admins and
+// unassigned faculty see everything (see src/classScope.js).
+function scoped(user, table, studentCol, order) {
+  const sc = scopeSql(scopeFor(user));
+  if (!sc.sql) return db.prepare(`SELECT * FROM ${table} ORDER BY ${order}`).all();
+  return db.prepare(`SELECT t.* FROM ${table} t JOIN student_enrollment e ON e.user_id = t.${studentCol} WHERE 1=1${sc.sql} ORDER BY t.${order.replace(/ DESC| ASC/, (m) => m)}`).all(...sc.args);
+}
+
 router.get('/attendance.csv', requireAuth, requireRole('admin', 'ai-admin', 'faculty'), (req, res) => {
-  const rows = db.prepare('SELECT * FROM attendance ORDER BY date DESC').all();
+  const rows = scoped(req.user, 'attendance', 'student_id', 'date DESC');
   sendCsv(res, 'attendance.csv', rows);
 });
 
 router.get('/grades.csv', requireAuth, requireRole('admin', 'ai-admin', 'faculty'), (req, res) => {
-  const rows = db.prepare('SELECT * FROM grades ORDER BY created_at DESC').all();
+  const rows = scoped(req.user, 'grades', 'student_id', 'created_at DESC');
   sendCsv(res, 'grades.csv', rows);
 });
 
@@ -50,7 +59,7 @@ router.get('/library-issues.csv', requireAuth, requireRole('admin', 'ai-admin'),
 });
 
 router.get('/quiz-attempts.csv', requireAuth, requireRole('admin', 'ai-admin', 'faculty'), (req, res) => {
-  const rows = db.prepare('SELECT * FROM quiz_attempts ORDER BY started_at DESC').all();
+  const rows = scoped(req.user, 'quiz_attempts', 'student_id', 'started_at DESC');
   sendCsv(res, 'quiz-attempts.csv', rows);
 });
 
