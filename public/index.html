@@ -2546,7 +2546,7 @@
                     <div id="portalResetStrengthLabel" class="pwd-strength-label">Strength: Not set</div>
             </div>
             <div class="form-group"><div class="form-label">Confirm Password</div><input id="portalResetConfirmPassword" class="form-input" type="password" placeholder="Confirm new password" /></div>
-            <div style="display:flex;justify-content:flex-end"><button class="btn btn-primary btn-sm" onclick="submitPortalPasswordReset()">Verify OTP & Reset</button></div>
+            <div style="display:flex;justify-content:space-between;gap:0.4rem;flex-wrap:wrap"><button class="btn btn-sm" type="button" onclick="emailResetLink()" title="Real account: we email a one-hour reset link">✉ Email me a reset link</button><button class="btn btn-primary btn-sm" onclick="submitPortalPasswordReset()">Verify OTP & Reset</button></div>
         </div>
 
         <button class="btn btn-primary auth-min-submit" onclick="submitPortalLogin()">Log In</button>
@@ -2996,6 +2996,8 @@
             admin: { label: 'Admin Portal', color: 'var(--gold)', avatar: { bg: 'var(--gold2)', cl: 'var(--gold)' }, initials: 'AD', name: 'Admin User', nav: [{ s: 'MAIN', items: [{ id: 'dashboard', icon: '📊', label: 'Dashboard' }, { id: 'admin_control', icon: '🎯', label: 'Control Center' }, { id: 'all_students', icon: '🎓', label: 'All Students' }, { id: 'all_faculty', icon: '👨‍🏫', label: 'All Faculty' }, { id: 'all_parents', icon: '👨‍👩‍👧', label: 'All Parents' }, { id: 'adm_finance', icon: '💰', label: 'Fee & Finance' }, { id: 'adm_live_fees', icon: '🟢', label: 'Fee Ledger (Live)' }, { id: 'adm_onboarding', icon: '🧑‍🎓', label: 'Bulk Onboarding' }, { id: 'adm_assignments', icon: '🏫', label: 'Class Assignments' }, { id: 'adm_closeout', icon: '🔒', label: 'Semester Close-out' }, { id: 'live_attendance', icon: '🟢', label: 'Mark Attendance (Live)' }, { id: 'live_marks', icon: '🟢', label: 'Enter Marks (Live)' }, { id: 'resolve', icon: '⚙️', label: 'Issue Resolution' }, { id: 'adm_certs', icon: '🏅', label: 'Certifications' }, { id: 'adm_intern', icon: '💼', label: 'Internships' }, { id: 'doc_services', icon: '📑', label: 'Document Services' }, { id: 'analytics', icon: '📈', label: 'Analytics' }, { id: 'data_manager', icon: '🗄️', label: 'Data Manager' }] }, { s: 'PLATFORM CONSOLE', items: [{ id: 'platform_console', icon: '🧩', label: 'Full Feature Suite' }] }, { s: 'PLUS', items: [{ id: 'adm_accreditation', icon: '🏛️', label: 'Accreditation Report (NAAC/NBA)' }, { id: 'adm_exam_cell', icon: '📋', label: 'Exam Cell (Seating & Invigilation)' }, { id: 'adm_hr_payroll_full', icon: '🧾', label: 'Staff HR & Payroll' }, { id: 'adm_alumni_crm', icon: '🎓', label: 'Alumni & Placement CRM' }, { id: 'adm_clinic', icon: '🏥', label: 'Campus Health & Clinic' }, { id: 'adm_staff_access', icon: '🔑', label: 'Staff Access & Backup' }] }] },
             aiadmin: { label: 'AI Admin Portal', color: 'var(--purple)', avatar: { bg: 'var(--purple2)', cl: 'var(--purple)' }, initials: 'AI', name: 'AI Controller', nav: [{ s: 'AI INTELLIGENCE', items: [{ id: 'dashboard', icon: '📊', label: 'AI Dashboard' }, { id: 'ai_performance', icon: '🧠', label: 'Performance AI' }, { id: 'ai_intel', icon: '🌐', label: 'Institutional Intelligence' }, { id: 'ai_roadmaps', icon: '🗺️', label: 'Skill Roadmaps' }, { id: 'ai_mentor', icon: '🤝', label: 'Mentor Matching' }, { id: 'ai_tasks', icon: '✅', label: 'AI Task Engine' }, { id: 'ai_reco', icon: '💡', label: 'Recommendations' }, { id: 'ai_resume_gen', icon: '📄', label: 'Resume Generator' }, { id: 'ai_jobs', icon: '🔗', label: 'Opportunity Links' }, { id: 'ai_chat_all', icon: '💬', label: 'AI Chat Center' }, { id: 'ai_settings', icon: '🔐', label: 'AI API Settings' }, { id: 'ai_function_hub', icon: '🧩', label: 'AI Function Hub' }] }, { s: 'ADVANCED AI SUITE', items: [{ id: 'platform_console', icon: '🧩', label: 'Interview Lab, DSA Coach & Live Bot' }] }] },
         };
+        // Every portal gets an Account & Security page (change password).
+        Object.values(PORTALS).forEach(p => { const first = p.nav && p.nav[0]; if (first && first.items && !first.items.some(x => x.id === 'account_security')) first.items.push({ id: 'account_security', icon: '🔐', label: 'Account & Security' }); });
 
         function openPortal(p) {
             if (!isPortalAuthorized(p)) {
@@ -3059,6 +3061,7 @@
             const map = {
                 dashboard: renderDashboard,
                 profile: renderStudentProfile,
+                account_security: renderAccountSecurity,
                 live_attendance: renderLiveAttendance,
                 live_marks: renderLiveMarks,
                 adm_live_fees: renderLiveFees,
@@ -4521,6 +4524,28 @@ Keep it warm, confident and suitable for a LinkedIn-style profile. Return only t
             const reason = prompt('Reason for reopening (min 10 characters):'); if (!reason) return;
             try { await backendFetch(`/api/academics/semesters/${encodeURIComponent(window._coSem)}/reopen`, { method: 'POST', body: JSON.stringify({ reason }) }); renderPage(); }
             catch (e) { const m = document.getElementById('coMsg'); if (m) m.textContent = '❌ ' + e.message; }
+        }
+        // ---- Account & security: change password; email reset link (works without OTP demo) ----
+        function renderAccountSecurity(el) {
+            if (liveNeedLogin(el)) return;
+            el.innerHTML = `<div class="page-title">🔐 Account & Security</div>
+  <div class="card" style="max-width:460px"><div class="card-title">Change password</div>
+  <div class="form-group"><div class="form-label">Current password</div><input type="password" class="form-input" id="cpCur" autocomplete="current-password" /></div>
+  <div class="form-group"><div class="form-label">New password (8+ characters, letter and number)</div><input type="password" class="form-input" id="cpNew" autocomplete="new-password" /></div>
+  <div class="form-group"><div class="form-label">Repeat new password</div><input type="password" class="form-input" id="cpNew2" autocomplete="new-password" /></div>
+  <button class="btn btn-primary btn-sm" onclick="changeMyPassword()">Update password</button> <span id="cpMsg" role="alert" style="font-size:0.8rem"></span></div>`;
+        }
+        async function changeMyPassword() {
+            const g = (i) => document.getElementById(i).value; const m = document.getElementById('cpMsg');
+            if (g('cpNew') !== g('cpNew2')) { m.style.color = 'var(--red)'; m.textContent = 'New passwords do not match.'; return; }
+            m.style.color = 'var(--text2)'; m.textContent = 'Saving…';
+            try { await backendFetch('/api/auth/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: g('cpCur'), newPassword: g('cpNew') }) }); m.style.color = 'var(--green)'; m.textContent = 'Password updated ✅'; ['cpCur', 'cpNew', 'cpNew2'].forEach(i => { document.getElementById(i).value = ''; }); }
+            catch (e) { m.style.color = 'var(--red)'; m.textContent = e.message; }
+        }
+        async function emailResetLink() {
+            const id = (document.getElementById('portalResetIdentity')?.value || '').trim();
+            if (!id.includes('@')) { alert('Enter your account email address.'); return; }
+            try { const r = await backendFetch('/api/auth/forgot', { method: 'POST', body: JSON.stringify({ email: id }) }); alert(r.message); } catch (e) { alert(e.message); }
         }
         // ---- Staff entry of real records (roster → database) ----------------------------------
         const todayISO = () => new Date().toISOString().slice(0, 10);
