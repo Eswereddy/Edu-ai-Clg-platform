@@ -1,0 +1,23 @@
+# Staging copy of the platform. Create it in Render: New > Blueprint > point at this file (or copy the settings by hand).
+# Staging uses its OWN database and demo/test keys — never the production secrets or backup bucket.
+services:
+  - type: web
+    name: edu-ai-staging
+    runtime: node
+    plan: free
+    branch: staging
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    autoDeploy: true
+    healthCheckPath: /api/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: COLLEGE_NAME
+        value: EduAI College (STAGING)
+      - key: ALLOW_SEED
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true

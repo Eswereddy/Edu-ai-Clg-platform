@@ -212,6 +212,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Request-Id', req.id);
   next();
 });
+app.use(require('./monitor').middleware); // latency/error stats + structured logs for slow and failed requests
 app.use(require('./requestContext').middleware); // client IP + user agent for the audit trail
 
 // Security headers. CSP is left off because the single-file frontend relies on
@@ -611,6 +612,7 @@ if (require.main === module) {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('unhandledRejection', (r) => console.error('[unhandledRejection]', r));
+  require('./monitor').start();
 }
 
 module.exports = { app, start };

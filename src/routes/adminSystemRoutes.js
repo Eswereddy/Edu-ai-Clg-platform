@@ -14,6 +14,9 @@ router.get('/schema', (_req, res) => {
   res.json({ ok: true, version: migrations.currentVersion(), migrations: migrations.status() });
 });
 
+// Live health numbers for the admin dashboard (latency, error rate, memory, DB size, backup state).
+router.get('/metrics', (_req, res) => res.json({ ok: true, metrics: require('../monitor').snapshot() }));
+
 router.get('/audit/verify', (_req, res) => res.json({ ok: true, chain: audit.verifyChain() }));
 
 router.get('/backup-runs', (_req, res) => {
