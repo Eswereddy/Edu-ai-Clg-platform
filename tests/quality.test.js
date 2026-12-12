@@ -275,3 +275,15 @@ test('semester close-out: preview, lock, snapshot, reopen with reason', async ()
   assert.equal((await put(s1.id, sub1, 95)).status, 201);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM semester_reopen_log WHERE semester_id=?').get(sem.id).n, 1);
 });
+
+test('admin activity log: names, filters, facets; non-admins blocked', async () => {
+  await api('POST', '/api/records/attendance', { token: admin.token, body: { subject: 'AuditT', date: '2026-03-03', records: [{ studentId: stu.id, status: 'present' }] } });
+  assert.equal((await api('GET', '/api/admin/audit', { token: stu.token })).status, 403);
+  const r = await api('GET', '/api/admin/audit?action=bulk-attendance&limit=5', { token: admin.token });
+  assert.equal(r.status, 200); assert.ok(r.json.events.length >= 1); assert.ok(r.json.events[0].userName);
+  const none = await api('GET', '/api/admin/audit?from=2999-01-01', { token: admin.token });
+  assert.equal(none.json.events.length, 0);
+  const fx = await api('GET', '/api/admin/audit/facets', { token: admin.token });
+  assert.ok(fx.json.actions.includes('bulk-attendance') && fx.json.entities.includes('attendance'));
+  assert.equal((await api('GET', '/api/admin/audit/verify', { token: admin.token })).json.chain.ok, true);
+});

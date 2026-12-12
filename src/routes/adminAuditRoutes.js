@@ -11,8 +11,21 @@ const router = express.Router();
 router.use(requireAuth, requireRole('admin', 'ai-admin'));
 
 router.get('/', (req, res) => {
-  const { entity, userId, action, limit } = req.query;
-  res.json({ ok: true, events: audit.recent({ entity, userId, action, limit }) });
+  const { entity, userId, action, limit, from, to } = req.query;
+  const { db } = require('../db');
+  const names = new Map(db.prepare('SELECT id, name, email, role FROM users').all().map((u) => [u.id, u]));
+  const events = audit.recent({ entity, userId, action, limit, from, to }).map((e) => ({ ...e, userName: names.get(e.user_id)?.name || null, userRole: names.get(e.user_id)?.role || null }));
+  res.json({ ok: true, events });
+});
+
+// Distinct actions/entities so the dashboard can offer filters.
+router.get('/facets', (_req, res) => {
+  const { db } = require('../db');
+  res.json({
+    ok: true,
+    actions: db.prepare('SELECT DISTINCT action FROM audit_log ORDER BY action').all().map((r) => r.action),
+    entities: db.prepare('SELECT DISTINCT entity FROM audit_log ORDER BY entity').all().map((r) => r.entity),
+  });
 });
 
 // Re-computes the hash chain: proves no past event was edited or removed.
