@@ -287,3 +287,22 @@ test('admin activity log: names, filters, facets; non-admins blocked', async () 
   assert.ok(fx.json.actions.includes('bulk-attendance') && fx.json.entities.includes('attendance'));
   assert.equal((await api('GET', '/api/admin/audit/verify', { token: admin.token })).json.chain.ok, true);
 });
+
+test('password change and forgot-password are safe', async () => {
+  const u = await signup('student', 'pw@t.t');
+  const ch = (cur, nw, tok = u.token) => api('POST', '/api/auth/change-password', { token: tok, body: { currentPassword: cur, newPassword: nw } });
+  assert.equal((await api('POST', '/api/auth/change-password', { body: { currentPassword: 'a', newPassword: 'b' } })).status, 401);
+  assert.equal((await ch('wrong123', 'Newpass123')).status, 400);
+  assert.equal((await ch('pass1234', 'short')).status, 400);
+  assert.equal((await ch('pass1234', 'pass1234')).status, 400);
+  assert.equal((await ch('pass1234', 'Newpass123')).status, 200);
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'pw@t.t', password: 'Newpass123' } })).status, 200);
+  const a = await api('POST', '/api/auth/forgot', { body: { email: 'pw@t.t' } });
+  const b = await api('POST', '/api/auth/forgot', { body: { email: 'nobody@t.t' } });
+  assert.equal(a.status, 200); assert.deepEqual(a.json, b.json); // no account enumeration
+  const ob = require('../src/onboarding');
+  const tok = ob.resetToken(u.id);
+  const ok = await api('POST', '/api/onboarding/accept', { body: { token: tok, password: 'Another123' } });
+  assert.equal(ok.status, 200);
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: 'pw@t.t', password: 'Another123' } })).status, 200);
+});
