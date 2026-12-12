@@ -58,13 +58,15 @@ function record(userId, action, entity, entityId, meta) {
   }
 }
 
-function recent({ entity, userId, action, limit = 100 } = {}) {
+function recent({ entity, userId, action, limit = 100, from, to } = {}) {
   const cap = Math.max(1, Math.min(500, Number(limit) || 100));
   let sql = 'SELECT id, user_id, action, entity, entity_id, meta_json, created_at, ip_address, user_agent FROM audit_log WHERE 1=1';
   const params = [];
   if (entity) { sql += ' AND entity = ?'; params.push(entity); }
   if (userId) { sql += ' AND user_id = ?'; params.push(userId); }
   if (action) { sql += ' AND action = ?'; params.push(action); }
+  if (from) { sql += ' AND created_at >= ?'; params.push(String(from)); }
+  if (to) { sql += ' AND created_at < datetime(?, \'+1 day\')'; params.push(String(to)); }
   sql += ' ORDER BY rowid DESC LIMIT ?';
   params.push(cap);
   return db.prepare(sql).all(...params).map((r) => ({ ...r, meta: r.meta_json ? JSON.parse(r.meta_json) : null }));
