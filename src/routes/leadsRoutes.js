@@ -24,7 +24,32 @@ router.post('/enquiry', enquiryLimiter, wrap(async (req, res) => {
     chatLink: college ? wa.waLink(college, 'Hi, I just submitted an admission enquiry.') : null });
 }));
 
+// Public: "Request a demo" from the landing page. Stored, and emailed to SALES_EMAIL (or ALERT_EMAIL) when email is set up.
+const demoLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: Number(process.env.ENQUIRY_MAX_PER_HOUR || 8), standardHeaders: true, legacyHeaders: false,
+  message: { ok: false, error: 'Too many requests from this network. Please try again later.' } });
+router.post('/demo-request', demoLimiter, wrap(async (req, res) => {
+  if (req.body?.website) return res.json({ ok: true }); // honeypot
+  const { db } = require('../db'); const crypto = require('crypto');
+  const clip = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const name = clip(req.body?.name, 100); const email = clip(req.body?.email, 150); const phone = clip(req.body?.phone, 30);
+  if (name.length < 2) return res.status(400).json({ ok: false, error: 'Please enter your name.' });
+  if (!email && !phone) return res.status(400).json({ ok: false, error: 'Please enter an email or phone number so we can reach you.' });
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ ok: false, error: 'Enter a valid email.' });
+  const students = Number.isFinite(Number(req.body?.students)) && Number(req.body.students) > 0 ? Math.min(Math.floor(Number(req.body.students)), 1000000) : null;
+  const row = { id: crypto.randomUUID(), organisation: clip(req.body?.organisation, 150), message: clip(req.body?.message, 1000) };
+  db.prepare('INSERT INTO demo_requests (id, name, organisation, email, phone, students, message) VALUES (?,?,?,?,?,?,?)').run(row.id, name, row.organisation || null, email || null, phone || null, students, row.message || null);
+  const to = process.env.SALES_EMAIL || process.env.ALERT_EMAIL;
+  if (to) {
+    try {
+      const { sendEmail, isConfigured } = require('../email');
+      if (isConfigured()) { const esc = (x) => String(x || '').replace(/[<>&]/g, ''); await sendEmail(to, 'New demo request', `<p><b>${esc(name)}</b> (${esc(row.organisation)})<br>Email: ${esc(email)} · Phone: ${esc(phone)} · Students: ${students || '-'}</p><p>${esc(row.message)}</p>`); }
+    } catch (e) { console.error('[demo-request] email failed', e?.message); }
+  }
+  res.status(201).json({ ok: true, message: 'Thank you! We will contact you shortly to arrange your demo.' });
+}));
+
 const admin = [requireAuth, requireRole('admin', 'ai-admin')];
+router.get('/demo-requests', ...admin, (_req, res) => res.json({ ok: true, requests: require('../db').db.prepare('SELECT * FROM demo_requests ORDER BY created_at DESC LIMIT 200').all() }));
 
 router.get('/', ...admin, (req, res) => res.json({ ok: true, leads: leads.list({ stage: req.query.stage, q: req.query.q, dueOnly: req.query.due === '1' }), stages: leads.STAGES }));
 router.get('/stats', ...admin, (_req, res) => res.json({ ok: true, stats: leads.stats() }));

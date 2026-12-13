@@ -142,6 +142,52 @@
             (window._onbResult?.results || []).filter(x => x.ok).forEach(x => { lines.push([q(x.name), q(x.email), q(x.role), q(x.setupLink)].join(',')); if (x.parent) lines.push([q('Parent of ' + x.name), q(x.parent.email), q('parent'), q(x.parent.setupLink)].join(',')); });
             const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })); a.download = 'setup-links.csv'; a.click();
         }
+        // ---- White-label branding: applied on every page load, edited by admins ----
+        function applyBranding(b) {
+            if (!b) return;
+            try {
+                const logo = document.querySelector('.topbar-logo');
+                if (logo) {
+                    logo.textContent = '';
+                    if (b.hasLogo) { const im = document.createElement('img'); im.src = '/api/branding/logo?v=' + b.logoVersion; im.alt = b.name; im.style.cssText = 'height:28px;width:auto;vertical-align:middle;border-radius:4px;margin-right:6px'; logo.appendChild(im); }
+                    logo.appendChild(document.createTextNode(b.name));
+                }
+                if (b.name) document.title = b.name;
+                if (/^#[0-9a-fA-F]{6}$/.test(b.color || '')) document.documentElement.style.setProperty('--cyan', b.color);
+            } catch (e) { }
+        }
+        window.addEventListener('DOMContentLoaded', () => { fetch('/api/branding').then(r => r.json()).then(j => applyBranding(j.branding)).catch(() => { }); });
+        async function renderBranding(el) {
+            if (liveNeedLogin(el)) return;
+            el.innerHTML = '<div class="page-title">Loading…</div>';
+            try {
+                const b = (await backendFetch('/api/branding')).branding;
+                const reqs = (await backendFetch('/api/leads/demo-requests').catch(() => ({ requests: [] }))).requests || [];
+                window._brandLogo = undefined;
+                el.innerHTML = `<div class="page-title">🎨 Branding & Demo Requests</div><div class="page-sub">Set your college's name, logo and colour. They appear in the app, PDFs and the public pages (/landing).</div>
+  <div class="card" style="max-width:560px"><label class="form-label">College name</label><input id="brName" class="form-input" maxlength="80" value="${escapeHtml(b.name)}" />
+  <label class="form-label" style="margin-top:0.6rem">Tagline (optional)</label><input id="brTag" class="form-input" maxlength="140" value="${escapeHtml(b.tagline || '')}" />
+  <label class="form-label" style="margin-top:0.6rem">Accent colour</label><input id="brColor" type="color" value="${escapeHtml(b.color || '#06b6d4')}" style="height:38px;width:80px" />
+  <label class="form-label" style="margin-top:0.6rem">Logo (PNG, JPG or WebP, up to 150 KB)</label><input id="brLogo" type="file" accept="image/png,image/jpeg,image/webp" />
+  ${b.hasLogo ? '<div style="margin-top:0.4rem"><img src="/api/branding/logo?v=' + b.logoVersion + '" alt="Current logo" style="height:40px"></div>' : ''}
+  <button class="btn btn-primary" id="brSave" style="margin-top:0.8rem">Save branding</button><div id="brMsg" role="alert" style="margin-top:0.5rem;font-size:0.82rem"></div></div>
+  <div class="card" style="margin-top:1rem"><div class="card-title">Demo requests from your landing page (${reqs.length})</div>${reqs.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>When</th><th>Name</th><th>Organisation</th><th>Contact</th><th>Students</th><th>Message</th></tr></thead><tbody>' + reqs.map(r => `<tr><td>${escapeHtml(String(r.created_at || '').slice(0, 16))}</td><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.organisation || '')}</td><td>${escapeHtml([r.email, r.phone].filter(Boolean).join(' · '))}</td><td>${r.students || ''}</td><td>${escapeHtml(r.message || '')}</td></tr>`).join('') + '</tbody></table></div>' : '<div style="font-size:0.85rem;color:var(--text2)">None yet. Share the /landing page link.</div>'}</div>`;
+                document.getElementById('brLogo').onchange = (ev) => {
+                    const f = ev.target.files[0], m = document.getElementById('brMsg'); window._brandLogo = undefined; if (!f) return;
+                    if (f.size > 150 * 1024) { m.style.color = 'var(--red)'; m.textContent = 'Logo is too large (max 150 KB).'; ev.target.value = ''; return; }
+                    const r = new FileReader(); r.onload = () => { window._brandLogo = r.result; m.textContent = ''; }; r.readAsDataURL(f);
+                };
+                document.getElementById('brSave').onclick = async () => {
+                    const m = document.getElementById('brMsg'); m.style.color = 'var(--text2)'; m.textContent = 'Saving…';
+                    try {
+                        const body = { name: document.getElementById('brName').value, tagline: document.getElementById('brTag').value, color: document.getElementById('brColor').value };
+                        if (window._brandLogo) body.logoDataUrl = window._brandLogo;
+                        const r = await backendFetch('/api/branding', { method: 'PUT', body: JSON.stringify(body) });
+                        applyBranding(r.branding); m.style.color = 'var(--green)'; m.textContent = 'Saved ✅';
+                    } catch (e) { m.style.color = 'var(--red)'; m.textContent = e.message; }
+                };
+            } catch (e) { el.innerHTML = `<div class="alert alert-danger" role="alert">${escapeHtml(e.message)}</div>`; }
+        }
         // Set-password page opened from an invite link (?setup=TOKEN)
         (function setupLinkBoot() {
             let token = null; try { token = new URLSearchParams(location.search).get('setup'); } catch (e) { }
