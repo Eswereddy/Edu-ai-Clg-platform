@@ -42,3 +42,8 @@ students and can export only those students' CSVs. Faculty with **no** assignmen
 - Never share the server secrets (`JWT_SECRET`, `DATA_ENCRYPTION_KEY`, backup keys, WhatsApp/Meta tokens). Rotate any that were pasted into chats or tickets.
 
 See also `docs/OPERATIONS.md` (monitoring, staging, incidents) and `docs/DATABASE_PLAN.md` (durability).
+
+## Branding and the public landing page
+- **Admin > Branding & Demo Requests**: set the college name, tagline, accent colour and logo (PNG/JPG/WebP, up to 150 KB). They show in the app header, report cards and hall tickets, and the public pages.
+- **/landing** is a public sales page with a "Request a demo" form. Submissions are saved on the Branding page and emailed to `SALES_EMAIL` (or `ALERT_EMAIL`) when SMTP is set up. Pricing tiers show "Contact us" until you decide the numbers.
+- **/privacy** and **/terms** are templates, not legal advice. Fill the [bracketed] placeholders and have a lawyer review them before relying on them.

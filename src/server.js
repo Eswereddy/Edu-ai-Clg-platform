@@ -481,6 +481,7 @@ app.use('/api/state', require('./routes/collegeStateRoutes'));
 app.use('/api/me', require('./routes/meRoutes'));
 app.use('/api/admin/system', require('./routes/adminSystemRoutes'));
 app.use('/api/whatsapp', require('./routes/whatsappRoutes'));
+app.use('/api/branding', require('./routes/brandingRoutes'));
 app.use('/api/leads', require('./routes/leadsRoutes'));
 app.use('/api/admin/clinic', require('./routes/clinicRoutes'));
 
@@ -543,6 +544,7 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
     if (/\.(html|js|css)$/.test(filePath)) res.setHeader('Cache-Control', 'no-cache');
   },
 }));
+for (const page of ['landing', 'privacy', 'terms']) app.get(`/${page}`, (req, res) => res.sendFile(path.join(__dirname, '..', 'public', `${page}.html`)));
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });

@@ -5,7 +5,7 @@ const PDFDocument = require('pdfkit');
 const { db } = require('./db');
 const summary = require('./studentSummary');
 
-const COLLEGE = () => process.env.COLLEGE_NAME || 'EduAI College';
+const COLLEGE = () => { try { return require('./branding').get().name; } catch { return process.env.COLLEGE_NAME || 'EduAI College'; } };
 const bad = (m, s = 400) => Object.assign(new Error(m), { status: s });
 
 function studentInfo(studentId) {

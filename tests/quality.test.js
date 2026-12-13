@@ -356,3 +356,34 @@ test('timetable and transport validate input and block clashes', async () => {
   const otherStop = (await api('POST', `/api/transport/routes/${r2.json.route.id}/stops`, { token: admin.token, body: { stopName: 'Y1' } })).json.stop;
   assert.equal((await api('POST', '/api/transport/subscribe', { token: stu.token, body: { routeId: r1.json.route.id, stopId: otherStop.id } })).status, 400);
 });
+
+test('branding: public read, admin-only write, logo validation', async () => {
+  const pub = await api('GET', '/api/branding'); assert.equal(pub.status, 200); assert.ok(pub.json.branding.name);
+  assert.equal((await api('PUT', '/api/branding', { token: stu.token, body: { name: 'Hack College' } })).status, 403);
+  assert.equal((await api('PUT', '/api/branding', { body: { name: 'Hack College' } })).status, 401);
+  assert.equal((await api('PUT', '/api/branding', { token: admin.token, body: { name: 'X' } })).status, 400);
+  assert.equal((await api('PUT', '/api/branding', { token: admin.token, body: { color: 'red' } })).status, 400);
+  assert.equal((await api('PUT', '/api/branding', { token: admin.token, body: { logoDataUrl: 'data:image/svg+xml;base64,PHN2Zy8+' } })).status, 400);
+  assert.equal((await api('PUT', '/api/branding', { token: admin.token, body: { logoDataUrl: 'data:image/png;base64,' + Buffer.from('not a png').toString('base64') } })).status, 400);
+  const big = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(160 * 1024)]);
+  assert.equal((await api('PUT', '/api/branding', { token: admin.token, body: { logoDataUrl: 'data:image/png;base64,' + big.toString('base64') } })).status, 400);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  const ok = await api('PUT', '/api/branding', { token: admin.token, body: { name: 'Test College', tagline: 'Hello', color: '#0e7490', logoDataUrl: 'data:image/png;base64,' + png.toString('base64') } });
+  assert.equal(ok.status, 200); assert.equal(ok.json.branding.name, 'Test College'); assert.equal(ok.json.branding.hasLogo, true);
+  const after = await api('GET', '/api/branding'); assert.equal(after.json.branding.name, 'Test College');
+  const logo = await fetch(base + '/api/branding/logo'); assert.equal(logo.status, 200); assert.equal(logo.headers.get('content-type'), 'image/png');
+});
+
+test('demo requests: validation, honeypot, admin-only listing, public pages', async () => {
+  const post = (body) => api('POST', '/api/leads/demo-request', { body });
+  assert.equal((await post({ name: 'A' })).status, 400);
+  assert.equal((await post({ name: 'Principal Rao' })).status, 400); // no contact
+  assert.equal((await post({ name: 'Principal Rao', email: 'bad' })).status, 400);
+  assert.equal((await post({ name: 'Bot', email: 'b@b.co', website: 'spam.com' })).status, 200); // honeypot: pretend ok, store nothing
+  assert.equal((await post({ name: 'Principal Rao', organisation: 'ABC College', email: 'rao@abc.edu', students: 1200 })).status, 201);
+  assert.equal((await api('GET', '/api/leads/demo-requests', { token: stu.token })).status, 403);
+  const list = await api('GET', '/api/leads/demo-requests', { token: admin.token });
+  assert.equal(list.status, 200);
+  assert.ok(list.json.requests.some((r) => r.name === 'Principal Rao') && !list.json.requests.some((r) => r.name === 'Bot'));
+  for (const p of ['landing', 'privacy', 'terms']) { const r = await fetch(base + '/' + p); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /html/); }
+});
