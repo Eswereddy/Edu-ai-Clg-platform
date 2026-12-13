@@ -64,7 +64,7 @@ function renderAttendancePdf({ studentName, requiredPercent, breakdown }) {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.font('Helvetica-Bold').fontSize(18).text('EduAI College', { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(18).text(require('./branding').get().name, { align: 'center' });
     doc.font('Helvetica').fontSize(10).fillColor('#555555').text('Attendance Report', { align: 'center' });
     doc.fillColor('#000000').moveDown(1);
     doc.font('Helvetica-Bold').fontSize(11).text('Student: ', { continued: true }).font('Helvetica').text(studentName || '—');

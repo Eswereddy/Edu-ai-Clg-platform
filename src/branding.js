@@ -13,7 +13,7 @@ function sniff(buf) {
 
 function get() {
   return {
-    name: settings.get('brand.name') || process.env.COLLEGE_NAME || 'EduAI College',
+    name: settings.get('brand.name') || process.env.COLLEGE_NAME || 'Edu AI',
     tagline: settings.get('brand.tagline') || '',
     color: settings.get('brand.color') || '',
     hasLogo: Boolean(settings.get('brand.logo')),

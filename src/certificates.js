@@ -74,7 +74,7 @@ function renderCertificatePdf({ request, student }) {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.font('Helvetica-Bold').fontSize(20).text('EduAI College', { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(20).text(require('./branding').get().name, { align: 'center' });
     doc.font('Helvetica').fontSize(12).fillColor('#555555').text(CERT_TITLES[request.cert_type], { align: 'center' });
     doc.fillColor('#000000').moveDown(2);
 
