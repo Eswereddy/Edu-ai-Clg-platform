@@ -133,7 +133,7 @@ function renderPayslipPdf({ run, staff }) {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.font('Helvetica-Bold').fontSize(18).text('EduAI College', { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(18).text(require('./branding').get().name, { align: 'center' });
     doc.font('Helvetica').fontSize(10).fillColor('#555555').text('Salary Payslip', { align: 'center' });
     doc.fillColor('#000000').moveDown(1);
 

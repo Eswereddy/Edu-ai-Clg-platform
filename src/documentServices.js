@@ -124,7 +124,7 @@ function medicalLetterPdf(letter) {
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
-    doc.font('Helvetica-Bold').fontSize(16).text('EduAI College — Document Services', { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(16).text(require('./branding').get().name + ' — Document Services', { align: 'center' });
     doc.moveDown(1.2);
     doc.font('Helvetica').fontSize(11).text(letter.content, { align: 'left', lineGap: 4 });
     doc.moveDown(2);
